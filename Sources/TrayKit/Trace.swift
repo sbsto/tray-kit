@@ -1,4 +1,4 @@
-#if canImport(UIKit) && DEBUG
+#if canImport(UIKit) && (DEBUG || TRAY_TRACE)
 import QuartzCore
 import UIKit
 
@@ -80,7 +80,7 @@ import UIKit
 }
 #endif
 
-#if canImport(UIKit) && !DEBUG
+#if canImport(UIKit) && !(DEBUG || TRAY_TRACE)
 @MainActor enum TrayTrace {
     static let noShadow = false
     @inline(__always) static func mark(_ event: String) {}
