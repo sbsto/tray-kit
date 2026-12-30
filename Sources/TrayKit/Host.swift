@@ -195,6 +195,12 @@ private struct TrayHost<Card: View>: ViewModifier {
             var quiet = Transaction()
             quiet.disablesAnimations = true
             withTransaction(quiet) { parked = drop; held = nil; lowered = true; mounted = true }
+        } else {
+            // Reopened as it falls: a new showing, so a fresh card (its steps
+            // back at the root) takes the leaving one's place and rises.
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { swaps += 1 }
         }
         // From the next frame, once it's laid out below the edge.
         DispatchQueue.main.async {
