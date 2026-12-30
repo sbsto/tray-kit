@@ -463,10 +463,10 @@ private struct TrayActionSetter: ViewModifier {
         content.onChange(of: action, initial: true) { _, now in bar?.action = now }
     }
 }
-#endif
 
 /// What a stack fits to: the top page's height and whether it fills the screen.
 private struct StackFit: Equatable {
     var wanted: CGFloat?
     var full: Bool
 }
+#endif
