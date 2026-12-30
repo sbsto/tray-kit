@@ -140,7 +140,7 @@ public struct TrayStack<Root: View>: View {
     public var body: some View {
         VStack(spacing: 0) {
             TrayStackHeader(nav: nav, bar: top, locked: locked)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { header = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { TrayTrace.log("header \($0)"); header = $0 }
             ZStack(alignment: .top) {
                 page(root, bar: rootBar, depth: 0)
                 ForEach(Array(nav.steps.enumerated()), id: \.element.id) { i, step in
@@ -187,7 +187,9 @@ public struct TrayStack<Root: View>: View {
             .scrollBounceBehavior(.basedOnSize)
             // How tall the page wants to be: everything on it and its insets.
             .onScrollGeometryChange(for: CGFloat.self) { g in
-                (g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom).rounded(.up)
+                TrayTrace.geometry(bar.title, depth: depth, content: g.contentSize.height, top: g.contentInsets.top,
+                                   bottom: g.contentInsets.bottom, container: g.containerSize.height, offset: g.contentOffset.y)
+                return (g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom).rounded(.up)
             } action: { _, height in
                 // Only the page on top sizes the tray.
                 bar.measured(height, under: depth < nav.steps.count)

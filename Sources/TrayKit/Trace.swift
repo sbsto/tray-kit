@@ -7,6 +7,20 @@ import UIKit
 /// back) starts the clock and samples every display frame for a second.
 @MainActor enum TrayTrace {
     static let on = ProcessInfo.processInfo.arguments.contains("-trayTrace")
+    /// A/B for the card's shadow cost.
+    static let noShadow = ProcessInfo.processInfo.arguments.contains("-trayNoShadow")
+    private static var lastGeometry: [Int: String] = [:]
+
+    /// A page's raw scroll geometry, logged only when it changes.
+    static func geometry(_ title: String?, depth: Int, content: CGFloat, top: CGFloat, bottom: CGFloat,
+                         container: CGFloat, offset: CGFloat) {
+        guard on else { return }
+        let line = String(format: "content=%.1f insetTop=%.1f insetBottom=%.1f container=%.1f offset=%.1f",
+                          content, top, bottom, container, offset)
+        guard lastGeometry[depth] != line else { return }
+        lastGeometry[depth] = line
+        log("geom \(title ?? "?") d\(depth) " + line)
+    }
     private static var start: CFTimeInterval = 0
     private static var sampler: Sampler?
 
@@ -68,7 +82,10 @@ import UIKit
 
 #if canImport(UIKit) && !DEBUG
 @MainActor enum TrayTrace {
+    static let noShadow = false
     @inline(__always) static func mark(_ event: String) {}
+    @inline(__always) static func geometry(_ title: String?, depth: Int, content: CGFloat, top: CGFloat, bottom: CGFloat,
+                                           container: CGFloat, offset: CGFloat) {}
     @inline(__always) static func log(_ text: @autoclosure () -> String) {}
 }
 #endif

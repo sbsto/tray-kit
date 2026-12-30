@@ -413,7 +413,7 @@ private struct TrayHost<Card: View>: ViewModifier {
                 // shadow on the shape alone: on the whole view it would haze
                 // every field inside.
                 outline.fill(style.surface)
-                    .shadow(color: .black.opacity(expanded ? 0 : style.shadow), radius: 28, y: 8)
+                    .shadow(color: .black.opacity(expanded || TrayTrace.noShadow ? 0 : style.shadow), radius: 28, y: 8)
                     .ignoresSafeArea(.container, edges: expanded ? [.top, .bottom] : [])
             }
             .overlay { outline.strokeBorder(style.edge, lineWidth: 0.5).opacity(expanded ? 0 : 1).allowsHitTesting(false) }
