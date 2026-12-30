@@ -205,6 +205,10 @@ private struct TrayHost<Card: View>: ViewModifier {
     /// even on the frame where the binding already names the next one.
     @State private var closing = false
     @State private var height: CGFloat?
+    /// The tallest a tall card can be where it sits, measured as the card
+    /// is laid out: its height never asks past it, so every change of
+    /// height runs between two heights it really has.
+    @State private var cap: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trayStyle) private var style
 
@@ -285,6 +289,18 @@ private struct TrayHost<Card: View>: ViewModifier {
         content
             .overlay {
                 ZStack(alignment: .bottom) {
+                    if kind == .tall {
+                        // The card's room, in the card's place: the same
+                        // insets and the same reach under the home indicator.
+                        Color.clear
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cap = $0 }
+                            .padding(.bottom, style.inset)
+                            .padding(.top, 6)
+                            .ignoresSafeArea(.container, edges: .bottom)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                     if isPresented {
                         style.scrim
                             .ignoresSafeArea()
@@ -356,7 +372,8 @@ private struct TrayHost<Card: View>: ViewModifier {
     /// animation, never a frame later.
     private var tallMax: CGFloat {
         if expanded { return .infinity }
-        return machine.fitted.map { CGFloat($0) } ?? .infinity
+        let wanted = machine.fitted.map { CGFloat($0) } ?? .infinity
+        return cap > 0 ? min(wanted, cap) : wanted
     }
 
     /// What's on screen: any cards still falling, then the live one.

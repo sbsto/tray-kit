@@ -22,7 +22,7 @@ public enum TrayLook {
     public static let backOut = Animation.linear(duration: 0.07)
     /// The page under coming back, as the step over it goes: the growing
     /// tray is never an empty card.
-    public static let backIn = Animation.easeOut(duration: 0.18).delay(0.05)
+    public static let backIn = Animation.easeOut(duration: 0.16).delay(0.03)
     /// Out at once, in as the page comes: a leaving title never lingers or
     /// drifts while the header around it changes shape.
     public static var titleTransition: AnyTransition {
