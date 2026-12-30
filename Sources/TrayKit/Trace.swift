@@ -81,6 +81,8 @@ import UIKit
 #endif
 
 #if canImport(UIKit) && !(DEBUG || TRAY_TRACE)
+import CoreGraphics
+
 @MainActor enum TrayTrace {
     static let noShadow = false
     @inline(__always) static func mark(_ event: String) {}
