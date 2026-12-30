@@ -162,6 +162,11 @@ private struct TrayHost<Card: View>: ViewModifier {
     /// Opening and closing never change it, so the rise and the fall are
     /// the whole tray moving, with nothing inside it coming or going.
     @State private var swaps = 0
+    /// The card is on screen: from the tap that opens it until its fall
+    /// has finished, so it leaves by moving, never by being removed.
+    @State private var mounted = false
+    /// Below the screen's edge (or, under Reduce Motion, faded out).
+    @State private var lowered = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trayStyle) private var style
 
@@ -173,6 +178,35 @@ private struct TrayHost<Card: View>: ViewModifier {
     }
 
     private var expanded: Bool { machine.expanded }
+    /// Far enough down to be wholly off screen.
+    private var drop: CGFloat { max(room, 1000) + 80 }
+
+    private func rise() {
+        if !mounted {
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { lowered = true; mounted = true }
+        }
+        // From the next frame, once it's laid out below the edge.
+        DispatchQueue.main.async {
+            guard isPresented else { return }
+            withAnimation(motion) { lowered = false }
+        }
+    }
+
+    private func fall() {
+        // A pulled card falls from where the finger left it: the pull and
+        // the fall in one animation.
+        withAnimation(motion, completionCriteria: .logicallyComplete) {
+            lowered = true
+            machine.presented(false)
+        } completion: {
+            guard !isPresented else { return }
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { mounted = false }
+        }
+    }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: expanded ? 0 : style.radius, style: .continuous) }
     private var motion: Animation { reduceMotion ? TrayLook.fade : TrayLook.spring }
 
@@ -191,15 +225,18 @@ private struct TrayHost<Card: View>: ViewModifier {
                                                     removal: .opacity.animation(TrayLook.scrimOut)))
                             .accessibilityHidden(true)
                             .zIndex(0)
-                        // Above the scrim as it goes too, or the fading scrim
-                        // draws over it and greys the leaving tray.
+                    }
+                    // Above the scrim as it goes too, or the fading scrim
+                    // draws over it and greys the leaving tray. It rises and
+                    // falls whole, as a solid thing, by its own offset: a
+                    // removal transition here never ran, so it vanished.
+                    if mounted {
                         frame
-                            // It rises and falls whole, as a solid thing: never
-                            // fading, which reads as a pop. The motion rides on
-                            // the transition, so closing from anywhere (×, a
-                            // done save, the model) falls as the opening rose.
-                            .transition(reduceMotion ? .opacity.animation(TrayLook.fade)
-                                                     : .move(edge: .bottom).animation(TrayLook.spring))
+                            .offset(y: lowered && !reduceMotion ? drop : 0)
+                            .opacity(lowered && reduceMotion ? 0 : 1)
+                            .allowsHitTesting(isPresented)
+                            .accessibilityHidden(!isPresented)
+                            .transition(.identity)
                             .zIndex(1)
                     }
                 }
@@ -208,8 +245,13 @@ private struct TrayHost<Card: View>: ViewModifier {
             }
             .onChange(of: isPresented, initial: true) { was, now in
                 // A showing is new from the moment the last one goes, so the
-                // tray rising now keeps its identity and its transition.
-                machine.presented(now)
+                // tray rising now keeps its identity.
+                if now {
+                    machine.presented(true)
+                    rise()
+                } else {
+                    fall()
+                }
                 nested = nil
                 if now { resignFocus() }
                 count(now)
