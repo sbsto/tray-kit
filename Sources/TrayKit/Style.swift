@@ -32,11 +32,6 @@ public enum TrayLook {
         .asymmetric(insertion: .scale(scale: 1.06).combined(with: .opacity.animation(fadeIn)),
                     removal: .scale(scale: 1.06).combined(with: .opacity.animation(backOut)))
     }
-    /// A step under Reduce Motion: no scale, but the same order, the
-    /// leaving page gone before the arriving one is readable.
-    public static var stepFade: AnyTransition {
-        .asymmetric(insertion: .opacity.animation(fadeIn), removal: .opacity.animation(backOut))
-    }
 
     /// Every tray: white by day, a lifted charcoal at night.
     public static let plain = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: 0x1C1C1E) : .white })

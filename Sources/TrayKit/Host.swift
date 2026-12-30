@@ -194,9 +194,12 @@ private struct TrayHost<Card: View>: ViewModifier {
                         // Above the scrim as it goes too, or the fading scrim
                         // draws over it and greys the leaving tray.
                         frame
-                            // It rises whole from below the screen, as a solid
-                            // thing: never fading, which reads as a pop.
-                            .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                            // It rises and falls whole, as a solid thing: never
+                            // fading, which reads as a pop. The motion rides on
+                            // the transition, so closing from anywhere (×, a
+                            // done save, the model) falls as the opening rose.
+                            .transition(reduceMotion ? .opacity.animation(TrayLook.fade)
+                                                     : .move(edge: .bottom).animation(TrayLook.spring))
                             .zIndex(1)
                     }
                 }
@@ -292,7 +295,7 @@ private struct TrayHost<Card: View>: ViewModifier {
                 .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isModal)
                 .accessibilityAction(.escape) { closeNested() }
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                .transition((reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)).animation(motion))
             }
         }
         .animation(motion, value: nested?.id)
@@ -356,10 +359,10 @@ private struct TrayHost<Card: View>: ViewModifier {
             },
             fit: { height in
                 let h = height.map(Double.init)
-                switch machine.fitting(h, generation: gen, reduceMotion: reduceMotion) {
+                switch machine.fitting(h, generation: gen) {
                 case .none: break
                 case .instant: machine.fit(h)
-                case .spring: withAnimation(TrayLook.spring) { machine.fit(h) }
+                case .animated: withAnimation(motion) { machine.fit(h) }
                 }
             },
             expand: { on in

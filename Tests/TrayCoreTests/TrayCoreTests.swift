@@ -36,7 +36,7 @@ final class TrayMachineTests: XCTestCase {
         m.dragChanged(80, generation: first)
         XCTAssertEqual(m.offset, 0)
         XCTAssertNil(m.dragEnded(400, predicted: 900, generation: first))
-        XCTAssertEqual(m.fitting(300, generation: first, reduceMotion: false), .none)
+        XCTAssertEqual(m.fitting(300, generation: first), .none)
         XCTAssertFalse(m.expanding(true, generation: first))
         XCTAssertFalse(m.present(nested: UUID(), generation: first))
     }
@@ -153,15 +153,14 @@ final class TrayMachineTests: XCTestCase {
         XCTAssertNil(m.nested)
     }
 
-    func testFirstHeightLandsAtOnceThenSprings() {
+    func testFirstHeightLandsAtOnceThenAnimates() {
         var m = TrayMachine()
         m.presented(true)
-        XCTAssertEqual(m.fitting(nil, generation: m.generation, reduceMotion: false), .none)
-        XCTAssertEqual(m.fitting(420, generation: m.generation, reduceMotion: false), .instant)
+        XCTAssertEqual(m.fitting(nil, generation: m.generation), .none)
+        XCTAssertEqual(m.fitting(420, generation: m.generation), .instant)
         m.fit(420)
-        XCTAssertEqual(m.fitting(420, generation: m.generation, reduceMotion: false), .none)
-        XCTAssertEqual(m.fitting(300, generation: m.generation, reduceMotion: false), .spring)
-        XCTAssertEqual(m.fitting(300, generation: m.generation, reduceMotion: true), .instant)
+        XCTAssertEqual(m.fitting(420, generation: m.generation), .none)
+        XCTAssertEqual(m.fitting(300, generation: m.generation), .animated)
     }
 
     func testHeightSurvivesClosingSoReopeningStartsThatTall() {
@@ -171,7 +170,7 @@ final class TrayMachineTests: XCTestCase {
         m.presented(false)
         m.presented(true)
         XCTAssertEqual(m.fitted, 420)
-        XCTAssertEqual(m.fitting(300, generation: m.generation, reduceMotion: false), .spring)
+        XCTAssertEqual(m.fitting(300, generation: m.generation), .animated)
     }
 
     func testAllTheRoomUntilMeasuredDoesNotSettle() {
@@ -179,7 +178,7 @@ final class TrayMachineTests: XCTestCase {
         m.presented(true)
         m.fit(nil)
         XCTAssertFalse(m.settled)
-        XCTAssertEqual(m.fitting(380, generation: m.generation, reduceMotion: false), .instant)
+        XCTAssertEqual(m.fitting(380, generation: m.generation), .instant)
     }
 
     func testFullScreenResetsOnEveryShowing() {

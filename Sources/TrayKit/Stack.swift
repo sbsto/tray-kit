@@ -140,7 +140,7 @@ public struct TrayStack<Root: View>: View {
                 ForEach(Array(nav.steps.enumerated()), id: \.element.id) { i, step in
                     page(step.view, bar: step.bar, depth: i + 1)
                         .environment(\.trayBack, TrayBack(step: step.id, navigator: nav))
-                        .transition(reduceMotion ? TrayLook.stepFade : TrayLook.stepTransition)
+                        .transition(reduceMotion ? .identity : TrayLook.stepTransition)
                         .zIndex(Double(i + 1))
                 }
             }
@@ -155,7 +155,7 @@ public struct TrayStack<Root: View>: View {
             inner.room = max(outer.room - header, 0)
             return inner
         })
-        .animation(reduceMotion ? TrayLook.fade : TrayLook.spring, value: nav.steps.map(\.id))
+        .animation(reduceMotion ? nil : TrayLook.spring, value: nav.steps.map(\.id))
         .onChange(of: wanted, initial: true) { _, height in
             if let height {
                 tray?.fit(height)
@@ -198,8 +198,9 @@ public struct TrayStack<Root: View>: View {
             .opacity(under ? 0 : 1)
             // Gone before the next page is fully in, so the two never read
             // over each other; back on top, it waits a beat for that one.
-            // The same under Reduce Motion: only the scale goes.
-            .animation(under ? TrayLook.fadeOut : TrayLook.backIn, value: under)
+            // Under Reduce Motion one page gives way to the next at once, as
+            // the tray eases to its height: never a blank card or two pages.
+            .animation(reduceMotion ? nil : under ? TrayLook.fadeOut : TrayLook.backIn, value: under)
             .scaleEffect(under && !reduceMotion ? 0.94 : 1)
             .allowsHitTesting(!under)
             .accessibilityHidden(under)
@@ -222,7 +223,7 @@ private struct TrayStackHeader: View {
             if stepped {
                 TrayCircleButton("chevron.left", label: "Back") { nav.back() }
                     .disabled(locked)
-                    .transition(reduceMotion ? TrayLook.titleTransition : .opacity.combined(with: .scale(scale: 0.6)))
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.6)))
             }
             ZStack(alignment: .leading) {
                 if let title = bar.title {
@@ -234,7 +235,7 @@ private struct TrayStackHeader: View {
                         .id(nav.steps.last?.id)
                         // One title at a time: the old one gone before the
                         // next appears, so they never print over each other.
-                        .transition(TrayLook.titleTransition)
+                        .transition(reduceMotion ? .identity : TrayLook.titleTransition)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -242,7 +243,7 @@ private struct TrayStackHeader: View {
             if let action = bar.action {
                 TrayHeaderAction(action: action)
                     .disabled(locked && !action.busy)
-                    .transition(TrayLook.titleTransition)
+                    .transition(reduceMotion ? .identity : TrayLook.titleTransition)
             }
             TrayCircleButton("xmark", label: "Close") { tray?.dismiss() }
                 .disabled(locked)

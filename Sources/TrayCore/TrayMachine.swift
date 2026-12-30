@@ -113,15 +113,17 @@ public struct TrayMachine: Equatable, Sendable {
     public enum Fit: Equatable, Sendable {
         /// Already that tall, or a stale showing.
         case none
-        /// The first height, or Reduce Motion: no spring.
+        /// The first height: no motion.
         case instant
-        case spring
+        /// Spring, or under Reduce Motion a short ease, so a passing
+        /// measurement never shows as a jump.
+        case animated
     }
 
     /// How a new height lands. Apply it with `fit(_:)` in that animation.
-    public func fitting(_ height: Double?, generation: Int, reduceMotion: Bool) -> Fit {
+    public func fitting(_ height: Double?, generation: Int) -> Fit {
         guard owns(generation), height != fitted else { return .none }
-        return !settled || reduceMotion ? .instant : .spring
+        return settled ? .animated : .instant
     }
 
     public mutating func fit(_ height: Double?) {
