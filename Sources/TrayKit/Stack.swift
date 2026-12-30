@@ -140,7 +140,7 @@ public struct TrayStack<Root: View>: View {
                 ForEach(Array(nav.steps.enumerated()), id: \.element.id) { i, step in
                     page(step.view, bar: step.bar, depth: i + 1)
                         .environment(\.trayBack, TrayBack(step: step.id, navigator: nav))
-                        .transition(reduceMotion ? .opacity : TrayLook.stepTransition)
+                        .transition(reduceMotion ? TrayLook.stepFade : TrayLook.stepTransition)
                         .zIndex(Double(i + 1))
                 }
             }
@@ -198,7 +198,8 @@ public struct TrayStack<Root: View>: View {
             .opacity(under ? 0 : 1)
             // Gone before the next page is fully in, so the two never read
             // over each other; back on top, it waits a beat for that one.
-            .animation(reduceMotion ? TrayLook.fade : under ? TrayLook.fadeOut : TrayLook.backIn, value: under)
+            // The same under Reduce Motion: only the scale goes.
+            .animation(under ? TrayLook.fadeOut : TrayLook.backIn, value: under)
             .scaleEffect(under && !reduceMotion ? 0.94 : 1)
             .allowsHitTesting(!under)
             .accessibilityHidden(under)

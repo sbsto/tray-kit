@@ -158,6 +158,10 @@ private struct TrayHost<Card: View>: ViewModifier {
     @State private var holder = UUID()
     @State private var counted = false
     @State private var room: CGFloat = 0
+    /// The card's identity: new only when another item replaces the one up.
+    /// Opening and closing never change it, so the rise and the fall are
+    /// the whole tray moving, with nothing inside it coming or going.
+    @State private var swaps = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trayStyle) private var style
 
@@ -218,6 +222,7 @@ private struct TrayHost<Card: View>: ViewModifier {
                 // and closing are the presentation's own.
                 guard TrayMachine.isReplacement(old: old, new: new, presented: isPresented) else { return }
                 machine.replaced()
+                swaps += 1
                 nested = nil
             }
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: isPresented) { _, now in now }
@@ -234,9 +239,9 @@ private struct TrayHost<Card: View>: ViewModifier {
     private var frame: some View {
         let gen = machine.generation
         return card()
-            .id(gen)
-            // One showing giving way to the next in place: never both readable.
-            .transition(reduceMotion ? .opacity : TrayLook.swapTransition)
+            .id(swaps)
+            // One item giving way to the next in place: never both readable.
+            .transition(reduceMotion ? TrayLook.stepFade : TrayLook.swapTransition)
             .environment(\.tray, context(gen))
             .accessibilityHidden(nested != nil)
             .frame(maxWidth: .infinity, maxHeight: kind == .tall ? tallMax : nil, alignment: .top)

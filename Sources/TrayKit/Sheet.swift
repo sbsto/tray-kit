@@ -16,7 +16,6 @@ public struct TraySheet<Content: View, Action: View>: View {
     let action: Action
     @Environment(\.tray) private var tray
     @Environment(\.trayStyle) private var style
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `close` stands in for the tray's own: a confirmation inside a tray
     /// closes itself, not the tray under it, and isn't dragged away.
@@ -56,9 +55,6 @@ public struct TraySheet<Content: View, Action: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .trayBusy(busy)
-        // One sheet giving way to another in the same tray (a step to "Remove?"
-        // and back): the old one gone before the new one is readable.
-        .transition(reduceMotion ? .opacity : TrayLook.swapTransition)
     }
 
     private var header: some View {
