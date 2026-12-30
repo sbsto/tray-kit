@@ -165,6 +165,11 @@ public struct TrayStack<Root: View>: View {
         .animation(reduceMotion ? nil : TrayLook.spring, value: nav.steps.map(\.id))
         .onChange(of: wanted, initial: true) { _, height in
             TrayTrace.log("wanted \(height ?? -1) header=\(header) depth=\(nav.steps.count)")
+            // A page on the whole screen has no height to fit: what it
+            // measures as it fills in (a list arriving, a camera's frame)
+            // only turned the hidden fit, a spring each frame. Back under
+            // it, the page beneath fits as it always did.
+            guard !(nav.steps.last?.full ?? full) else { return }
             if let height {
                 tray?.fit(height)
             } else {

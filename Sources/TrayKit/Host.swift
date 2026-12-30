@@ -517,6 +517,16 @@ private struct TrayHost<Card: View>: ViewModifier {
             fit: { height in
                 let h = height.map(Double.init)
                 TrayTrace.log("fit \(machine.fitted ?? -1) -> \(h ?? -1) \(machine.fitting(h, generation: gen)) cap=\(cap) tallMax=\(tallMax)")
+                // Past the room the card already fills, a taller page only
+                // scrolls further: the card stays as it is, so it isn't a
+                // sizing, and nothing animates.
+                let shown = { (v: Double?) in min(v ?? .infinity, Double(cap)) }
+                if cap > 0, machine.fitting(h, generation: gen) != .none, shown(machine.fitted) == shown(h) {
+                    var quiet = Transaction()
+                    quiet.disablesAnimations = true
+                    withTransaction(quiet) { machine.fit(h) }
+                    return
+                }
                 switch machine.fitting(h, generation: gen) {
                 case .none: break
                 case .instant: TrayTrace.fitted(); machine.fit(h)
