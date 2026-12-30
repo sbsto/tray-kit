@@ -238,6 +238,7 @@ public struct TrayStack<Root: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .modifier(TrayUnderHold(under: under))
             .opacity(under ? 0 : 1)
             // Gone before the next page is fully in, so the two never read
             // over each other; back on top, it waits a beat for that one.
@@ -461,6 +462,20 @@ private struct TrayActionSetter: ViewModifier {
 
     func body(content: Content) -> some View {
         content.onChange(of: action, initial: true) { _, now in bar?.action = now }
+    }
+}
+
+/// A page under the top one keeps the height it had when it went under:
+/// out of sight, it isn't laid out again on every frame of the card's
+/// change of height. Back on top, it takes the card's room again.
+private struct TrayUnderHold: ViewModifier {
+    let under: Bool
+    @State private var held: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: under && held > 0 ? held : nil, alignment: .top)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !under { held = $0 } }
     }
 }
 

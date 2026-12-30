@@ -61,6 +61,13 @@ import UIKit
     /// The tray sized itself: more than once in a transition is a retarget.
     static func fitted() { sampler?.fits += 1 }
 
+    /// The card starts to move, after a frame laid out out of sight.
+    static func moving() {
+        guard on, let sampler, sampler.moving == nil else { return }
+        sampler.moving = CACurrentMediaTime()
+        log("moving")
+    }
+
     static func flush() {
         sampler?.finish()
         sampler = nil
@@ -78,6 +85,7 @@ import UIKit
         var stamps: [CFTimeInterval] = []
         var expected: CFTimeInterval = 1.0 / 60
         var fits = 0
+        var moving: CFTimeInterval?
 
         init(event: String, start: CFTimeInterval) {
             self.event = event
@@ -99,7 +107,15 @@ import UIKit
             guard let link else { return }
             link.invalidate()
             self.link = nil
-            let deltas = zip(stamps.dropFirst(), stamps).map { ($0 - $1) * 1000 }
+            // Laid out out of sight first: what came before the first
+            // moving frame is the lead, and frames are judged from there.
+            var lead: Double?
+            var deltas = zip(stamps.dropFirst(), stamps).map { ($0 - $1) * 1000 }
+            if let moving, let i = stamps.firstIndex(where: { $0 > moving }) {
+                lead = (stamps[i] - start) * 1000
+                deltas = [(stamps[i] - moving) * 1000] + zip(stamps[(i + 1)...], stamps[i...]).map { ($0 - $1) * 1000 }
+                print(String(format: "TRAY lead %@ %.1fms", event, lead!))
+            }
             guard !deltas.isEmpty else {
                 TrayGate.record(event: event, faults: [.short(frames: 0)])
                 return
@@ -113,7 +129,7 @@ import UIKit
                          event, deltas.count, budget, p(0.5), p(0.95), sorted.last!, over,
                          deltas.filter { $0 > 16.7 }.count, deltas.filter { $0 > 8.3 }.count))
             print("TRAY deltas \(event) [\(list)]")
-            TrayGate.record(event: event, faults: TrayFrameGate.judge(deltas: deltas, budget: budget, fits: fits))
+            TrayGate.record(event: event, faults: TrayFrameGate.judge(deltas: deltas, budget: budget, fits: fits, lead: lead))
         }
     }
 }
@@ -129,5 +145,17 @@ import CoreGraphics
                                            container: CGFloat, offset: CGFloat) {}
     @inline(__always) static func log(_ text: @autoclosure () -> String) {}
     @inline(__always) static func fitted() {}
+    @inline(__always) static func moving() {}
 }
 #endif
+
+/// A line in the tray trace from the app (a read landing, a list filling
+/// in), timed against the transition under way. Nothing outside debug and
+/// trace builds.
+public enum TrayTraceNote {
+    @MainActor public static func note(_ text: @autoclosure () -> String) {
+        #if canImport(UIKit) && (DEBUG || TRAY_TRACE)
+        TrayTrace.log("note " + text())
+        #endif
+    }
+}

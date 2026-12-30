@@ -13,6 +13,8 @@ public enum TrayFrameGate {
         case retarget(fits: Int)
         /// It didn't draw for long enough to judge.
         case short(frames: Int)
+        /// Too long from the ask to its first moving frame: felt as lag.
+        case slow(ms: Double)
 
         public var description: String {
             switch self {
@@ -20,6 +22,7 @@ public enum TrayFrameGate {
             case let .stall(ms): String(format: "stall=%.1fms", ms)
             case let .retarget(fits): "retarget fits=\(fits)"
             case let .short(frames): "short frames=\(frames)"
+            case let .slow(ms): String(format: "slow start=%.1fms", ms)
             }
         }
     }
@@ -31,13 +34,22 @@ public enum TrayFrameGate {
     public static let firstBudgets = 2.0
     /// Fewer frames than this in the second it's sampled and it didn't run.
     public static let minimumFrames = 30
+    /// A card laid out where it can't be seen before it moves: from the ask
+    /// to its first moving frame, no more than this many budgets.
+    public static let leadBudgets = 6.0
 
     /// Every fault in one transition: frame gaps in milliseconds, the
-    /// display's budget, and how many times the tray was sized.
-    public static func judge(deltas: [Double], budget: Double, fits: Int) -> [Fault] {
+    /// display's budget, and how many times the tray was sized. `lead` is
+    /// the time before anything moved, for a transition that lays out out
+    /// of sight first; `deltas` then start at its first moving frame.
+    public static func judge(deltas: [Double], budget: Double, fits: Int, lead: Double? = nil) -> [Fault] {
         var faults: [Fault] = []
         if deltas.count < minimumFrames { faults.append(.short(frames: deltas.count)) }
-        let late = deltas.enumerated().filter { i, d in d > budget * (i == 0 ? firstBudgets : 1.5) }.map(\.element)
+        if let lead, lead > budget * leadBudgets { faults.append(.slow(ms: lead)) }
+        // Frames land on whole refreshes: a gap counts as late from halfway
+        // to the next one past its allowance, so a jitter of a tenth of a
+        // millisecond on an allowed frame never decides the verdict.
+        let late = deltas.enumerated().filter { i, d in d > budget * (i == 0 ? firstBudgets + 0.5 : 1.5) }.map(\.element)
         if let worst = late.max() {
             faults.append(.dropped(late.count, maxMs: worst))
             if worst > budget * stallBudgets { faults.append(.stall(ms: worst)) }

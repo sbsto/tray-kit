@@ -254,7 +254,7 @@ private struct TrayHost<Card: View>: ViewModifier {
             var quiet = Transaction()
             quiet.disablesAnimations = true
             withTransaction(quiet) { held = nil }
-            TrayTrace.log("rise animates")
+            TrayTrace.moving()
             withAnimation(motion) { lowered = false }
         }
     }
