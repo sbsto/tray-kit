@@ -183,6 +183,8 @@ public struct TrayStack<Root: View>: View {
     /// A page at its depth: on top it's in focus; under, it has receded.
     private func page(_ content: some View, bar: TrayStepBar, depth: Int) -> some View {
         let under = depth < nav.steps.count
+        let floating = !(nav.steps.last?.full ?? full)
+        let inset = style.inset
         return content
             // The home indicator's safe area reaches into a floating card by
             // however far the card's moving edge is from it, so a page's
@@ -192,17 +194,22 @@ public struct TrayStack<Root: View>: View {
             // them. Ignoring it runs a page on past the card's edge by the
             // card's inset, under the clip: the same margin, fixed, keeps a
             // scrolled page's end in view.
-            .safeAreaPadding(.bottom, (nav.steps.last?.full ?? full) ? 0 : style.inset)
-            .ignoresSafeArea(.container, edges: (nav.steps.last?.full ?? full) ? [] : .bottom)
+            .safeAreaPadding(.bottom, floating ? inset : 0)
+            .ignoresSafeArea(.container, edges: floating ? .bottom : [])
             .environment(\.trayStepBar, bar)
             .scrollBounceBehavior(.basedOnSize)
             // How tall the page wants to be: everything on it and its insets.
             .onScrollGeometryChange(for: CGFloat.self) { g in
                 TrayTrace.geometry(bar.title, depth: depth, content: g.contentSize.height, top: g.contentInsets.top,
                                    bottom: g.contentInsets.bottom, container: g.containerSize.height, offset: g.contentOffset.y)
-                // A sliver under half a point (a list's 0.1) never adds a
-                // point, or it flips between two heights while it rests.
-                return (g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom - 0.5).rounded(.up)
+                // A page sliding in still sees the home indicator reach in
+                // for a moment (its bottom inset ran 1.7 to 11.4 over a
+                // push, a fit each frame): floating, its margin is only
+                // ever the card's inset. A sliver under half a point (a
+                // list's 0.1) never adds a point, or it flips between two
+                // heights while it rests.
+                let bottom = floating ? inset : g.contentInsets.bottom
+                return (g.contentSize.height + g.contentInsets.top + bottom - 0.5).rounded(.up)
             } action: { _, height in
                 // Only the page on top sizes the tray.
                 bar.measured(height, under: depth < nav.steps.count)
