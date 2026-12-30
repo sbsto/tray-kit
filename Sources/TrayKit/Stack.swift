@@ -121,6 +121,7 @@ public struct TrayStack<Root: View>: View {
     var full = false
     @Environment(\.tray) private var tray
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.trayStyle) private var style
     @State private var nav = TrayNavigator()
     @State private var rootBar = TrayStepBar()
     @State private var header: CGFloat = 0
@@ -186,9 +187,12 @@ public struct TrayStack<Root: View>: View {
             // The home indicator's safe area reaches into a floating card by
             // however far the card's moving edge is from it, so a page's
             // insets changed on every frame of a change of height, and each
-            // measure turned the spring: a stop, then a second shrink. The
-            // card's own inset keeps clear of the indicator; its pages never
-            // see it, so what they measure is only what's on them.
+            // measure turned the spring: a stop, then a second shrink. Its
+            // pages never see it, so what they measure is only what's on
+            // them. Ignoring it runs a page on past the card's edge by the
+            // card's inset, under the clip: the same margin, fixed, keeps a
+            // scrolled page's end in view.
+            .safeAreaPadding(.bottom, (nav.steps.last?.full ?? full) ? 0 : style.inset)
             .ignoresSafeArea(.container, edges: (nav.steps.last?.full ?? full) ? [] : .bottom)
             .environment(\.trayStepBar, bar)
             .scrollBounceBehavior(.basedOnSize)
@@ -196,7 +200,9 @@ public struct TrayStack<Root: View>: View {
             .onScrollGeometryChange(for: CGFloat.self) { g in
                 TrayTrace.geometry(bar.title, depth: depth, content: g.contentSize.height, top: g.contentInsets.top,
                                    bottom: g.contentInsets.bottom, container: g.containerSize.height, offset: g.contentOffset.y)
-                return (g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom).rounded(.up)
+                // A sliver under half a point (a list's 0.1) never adds a
+                // point, or it flips between two heights while it rests.
+                return (g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom - 0.5).rounded(.up)
             } action: { _, height in
                 // Only the page on top sizes the tray.
                 bar.measured(height, under: depth < nav.steps.count)
