@@ -71,7 +71,7 @@ import UIKit
         print(String(format: "TRAY t=%.1f ", (CACurrentMediaTime() - start) * 1000) + text())
     }
 
-    private final class Sampler: NSObject {
+    @MainActor private final class Sampler: NSObject {
         let event: String
         let start: CFTimeInterval
         var link: CADisplayLink?
