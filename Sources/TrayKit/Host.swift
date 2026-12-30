@@ -279,9 +279,10 @@ private struct TrayHost<Card: View>: ViewModifier {
     private var motion: Animation { reduceMotion ? TrayLook.fade : TrayLook.spring }
 
     func body(content: Content) -> some View {
+        // VoiceOver stays in the tray by its card's modal trait. Hiding the
+        // content here instead changed the page under a menu as it closed
+        // (a tray asked from a menu item), and its top bar kept no taps.
         content
-            // While a tray is up, VoiceOver stays in it.
-            .accessibilityHidden(isPresented)
             .overlay {
                 ZStack(alignment: .bottom) {
                     if isPresented {
