@@ -368,6 +368,7 @@ private struct TrayHost<Card: View>: ViewModifier {
 private struct TrayGeometryGroup: ViewModifier {
     let on: Bool
 
+    @ViewBuilder
     func body(content: Content) -> some View {
         if on { content.geometryGroup() } else { content }
     }

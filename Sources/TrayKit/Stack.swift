@@ -128,7 +128,7 @@ public struct TrayStack<Root: View>: View {
     private var locked: Bool { tray?.locked == true }
     /// The page on top and the header over it.
     private var wanted: CGFloat? {
-        TrayPageHeight.wanted(page: top.height.map(Double.init), header: Double(header)).map { CGFloat($0) }
+        TrayPageHeight.wanted(page: top.height.map { Double($0) }, header: Double(header)).map { CGFloat($0) }
     }
 
     public var body: some View {
