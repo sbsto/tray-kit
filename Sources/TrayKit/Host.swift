@@ -240,8 +240,10 @@ private struct TrayHost<Card: View>: ViewModifier {
         let gen = machine.generation
         return card()
             .id(swaps)
-            // One item giving way to the next in place: never both readable.
-            .transition(reduceMotion ? TrayLook.stepFade : TrayLook.swapTransition)
+            // Another item takes the card's place at once; the surface around
+            // it changes height. Never a fade: a transition here also runs as
+            // the tray rises and falls, and the card would turn see-through.
+            .transition(.identity)
             .environment(\.tray, context(gen))
             .accessibilityHidden(nested != nil)
             .frame(maxWidth: .infinity, maxHeight: kind == .tall ? tallMax : nil, alignment: .top)

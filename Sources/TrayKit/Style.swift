@@ -37,11 +37,6 @@ public enum TrayLook {
     public static var stepFade: AnyTransition {
         .asymmetric(insertion: .opacity.animation(fadeIn), removal: .opacity.animation(backOut))
     }
-    /// One tray's contents giving way to another's in place (Spaces to New
-    /// space, a confirmation step): the old gone before the new is readable.
-    public static var swapTransition: AnyTransition {
-        .asymmetric(insertion: .opacity.animation(fadeIn), removal: .opacity.animation(backOut))
-    }
 
     /// Every tray: white by day, a lifted charcoal at night.
     public static let plain = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: 0x1C1C1E) : .white })

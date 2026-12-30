@@ -222,7 +222,7 @@ private struct TrayStackHeader: View {
             if stepped {
                 TrayCircleButton("chevron.left", label: "Back") { nav.back() }
                     .disabled(locked)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.6)))
+                    .transition(reduceMotion ? TrayLook.titleTransition : .opacity.combined(with: .scale(scale: 0.6)))
             }
             ZStack(alignment: .leading) {
                 if let title = bar.title {
@@ -234,7 +234,7 @@ private struct TrayStackHeader: View {
                         .id(nav.steps.last?.id)
                         // One title at a time: the old one gone before the
                         // next appears, so they never print over each other.
-                        .transition(reduceMotion ? .opacity : TrayLook.titleTransition)
+                        .transition(TrayLook.titleTransition)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -242,7 +242,7 @@ private struct TrayStackHeader: View {
             if let action = bar.action {
                 TrayHeaderAction(action: action)
                     .disabled(locked && !action.busy)
-                    .transition(reduceMotion ? .opacity : TrayLook.titleTransition)
+                    .transition(TrayLook.titleTransition)
             }
             TrayCircleButton("xmark", label: "Close") { tray?.dismiss() }
                 .disabled(locked)
