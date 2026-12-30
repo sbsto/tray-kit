@@ -147,6 +147,22 @@ private struct TrayItemContent<Item: Identifiable, Card: View>: View {
 
 // MARK: Host
 
+/// A card on screen: the live one, or one still falling after a reopen.
+private struct OnScreen: Identifiable {
+    let id: Int
+    let content: Int
+    let live: Bool
+    let parked: CGFloat
+    let held: CGFloat?
+}
+
+private struct Falling {
+    let id: Int
+    let content: Int
+    let parked: CGFloat
+    let held: CGFloat?
+}
+
 private struct TrayHost<Card: View>: ViewModifier {
     @Binding var isPresented: Bool
     let identity: AnyHashable?
@@ -175,6 +191,11 @@ private struct TrayHost<Card: View>: ViewModifier {
     /// it leaves, the keyboard going) would shift it under the animation.
     @State private var parked: CGFloat = 1080
     @State private var held: CGFloat?
+    /// The live card's place among the cards on screen: new only when one
+    /// is reopened as it falls, so the leaving one can finish its fall.
+    @State private var slot = 0
+    /// Cards still falling after a reopen, under the one rising.
+    @State private var leaving: [Falling] = []
     @State private var height: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trayStyle) private var style
@@ -196,11 +217,19 @@ private struct TrayHost<Card: View>: ViewModifier {
             quiet.disablesAnimations = true
             withTransaction(quiet) { parked = drop; held = nil; lowered = true; mounted = true }
         } else {
-            // Reopened as it falls: a new showing, so a fresh card (its steps
-            // back at the root) takes the leaving one's place and rises.
+            // Reopened as it falls: a new showing. The leaving card keeps
+            // falling, as it was; a fresh one (its steps at the root) rises
+            // from below the edge, as from a cold open.
             var quiet = Transaction()
             quiet.disablesAnimations = true
-            withTransaction(quiet) { swaps += 1 }
+            withTransaction(quiet) {
+                leaving.append(Falling(id: slot, content: swaps, parked: parked, held: held))
+                slot += 1
+                swaps += 1
+                parked = max(room, 1000) + 80
+                held = nil
+                lowered = true
+            }
         }
         // From the next frame, once it's laid out below the edge.
         DispatchQueue.main.async {
@@ -218,14 +247,20 @@ private struct TrayHost<Card: View>: ViewModifier {
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet) { parked = drop; held = height }
+        let falling = slot
         withAnimation(motion, completionCriteria: .logicallyComplete) {
             lowered = true
             machine.presented(false)
         } completion: {
-            guard !isPresented else { return }
             var quiet = Transaction()
             quiet.disablesAnimations = true
-            withTransaction(quiet) { mounted = false; held = nil }
+            withTransaction(quiet) {
+                leaving.removeAll { $0.id == falling }
+                guard !isPresented, slot == falling else { return }
+                mounted = false
+                held = nil
+                leaving = []
+            }
         }
     }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: expanded ? 0 : style.radius, style: .continuous) }
@@ -251,18 +286,18 @@ private struct TrayHost<Card: View>: ViewModifier {
                     // draws over it and greys the leaving tray. It rises and
                     // falls whole, as a solid thing, by its own offset: a
                     // removal transition here never ran, so it vanished.
-                    if mounted {
-                        frame
+                    ForEach(cards) { c in
+                        frame(c)
                             .onGeometryChange(for: CGFloat.self) { proxy in
                                 // From the card's top to the bottom of the screen.
                                 proxy.size.height + proxy.safeAreaInsets.bottom
-                            } action: { reach = $0 }
-                            .offset(y: lowered && !reduceMotion ? parked : 0)
-                            .opacity(lowered && reduceMotion ? 0 : 1)
-                            .allowsHitTesting(isPresented)
-                            .accessibilityHidden(!isPresented)
+                            } action: { if c.live { reach = $0 } }
+                            .offset(y: c.live ? (lowered && !reduceMotion ? parked : 0) : (reduceMotion ? 0 : c.parked))
+                            .opacity(c.live ? (lowered && reduceMotion ? 0 : 1) : (reduceMotion ? 0 : 1))
+                            .allowsHitTesting(c.live && isPresented)
+                            .accessibilityHidden(!(c.live && isPresented))
                             .transition(.identity)
-                            .zIndex(1)
+                            .zIndex(c.live ? 2 : 1)
                     }
                 }
                 // The whole host, bottom first: as the scrim goes the card
@@ -309,22 +344,29 @@ private struct TrayHost<Card: View>: ViewModifier {
         return machine.fitted.map { CGFloat($0) } ?? .infinity
     }
 
-    private var frame: some View {
-        let gen = machine.generation
+    /// What's on screen: any cards still falling, then the live one.
+    private var cards: [OnScreen] {
+        leaving.map { OnScreen(id: $0.id, content: $0.content, live: false, parked: $0.parked, held: $0.held) }
+            + (mounted ? [OnScreen(id: slot, content: swaps, live: true, parked: parked, held: held)] : [])
+    }
+
+    private func frame(_ c: OnScreen) -> some View {
+        // A leaving card's showing is over: nothing it does reaches the tray.
+        let gen = c.live ? machine.generation : -1
         return card()
-            .id(swaps)
+            .id(c.content)
             // Another item takes the card's place at once; the surface around
             // it changes height. Never a fade: a transition here also runs as
             // the tray rises and falls, and the card would turn see-through.
             .transition(.identity)
             .environment(\.tray, context(gen))
             .accessibilityHidden(nested != nil)
-            .frame(maxWidth: .infinity, maxHeight: kind == .tall ? tallMax : nil, alignment: .top)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .frame(maxWidth: .infinity, maxHeight: c.live && kind == .tall ? tallMax : nil, alignment: .top)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if c.live { height = $0 } }
             // As tall as it was while it falls: the keyboard going must not
             // grow it upward on the way down.
-            .frame(height: held, alignment: .top)
-            .overlay { nestedLayer }
+            .frame(height: c.held, alignment: .top)
+            .overlay { if c.live { nestedLayer } }
             .clipShape(shape)
             .background {
                 // Full screen, the surface runs up under the status bar. The
@@ -340,7 +382,7 @@ private struct TrayHost<Card: View>: ViewModifier {
             .padding(.top, expanded ? 0 : kind == .tall ? 6 : style.clearance)
             // A sheet's fields move with the card as it rises, never on their own.
             .modifier(TrayGeometryGroup(on: kind == .small))
-            .offset(y: machine.offset)
+            .offset(y: c.live ? machine.offset : 0)
             // Floating, it sits an inset above the screen's edge, or the
             // keyboard's; full screen, only its surface runs under the home
             // indicator, not its content.
