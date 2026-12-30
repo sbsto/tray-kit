@@ -170,6 +170,12 @@ private struct TrayHost<Card: View>: ViewModifier {
     /// The card's height and what's under it, so the fall covers only the
     /// way off screen and spends the whole spring where it can be seen.
     @State private var reach: CGFloat = 0
+    /// How far down it is when lowered, and how tall, fixed from the start
+    /// of a rise or a fall: a measurement changing midway (the safe area as
+    /// it leaves, the keyboard going) would shift it under the animation.
+    @State private var parked: CGFloat = 1080
+    @State private var held: CGFloat?
+    @State private var height: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trayStyle) private var style
 
@@ -188,11 +194,14 @@ private struct TrayHost<Card: View>: ViewModifier {
         if !mounted {
             var quiet = Transaction()
             quiet.disablesAnimations = true
-            withTransaction(quiet) { lowered = true; mounted = true }
+            withTransaction(quiet) { parked = drop; held = nil; lowered = true; mounted = true }
         }
         // From the next frame, once it's laid out below the edge.
         DispatchQueue.main.async {
             guard isPresented else { return }
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { held = nil }
             withAnimation(motion) { lowered = false }
         }
     }
@@ -200,6 +209,9 @@ private struct TrayHost<Card: View>: ViewModifier {
     private func fall() {
         // A pulled card falls from where the finger left it: the pull and
         // the fall in one animation.
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { parked = drop; held = height }
         withAnimation(motion, completionCriteria: .logicallyComplete) {
             lowered = true
             machine.presented(false)
@@ -207,7 +219,7 @@ private struct TrayHost<Card: View>: ViewModifier {
             guard !isPresented else { return }
             var quiet = Transaction()
             quiet.disablesAnimations = true
-            withTransaction(quiet) { mounted = false }
+            withTransaction(quiet) { mounted = false; held = nil }
         }
     }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: expanded ? 0 : style.radius, style: .continuous) }
@@ -239,7 +251,7 @@ private struct TrayHost<Card: View>: ViewModifier {
                                 // From the card's top to the bottom of the screen.
                                 proxy.size.height + proxy.safeAreaInsets.bottom
                             } action: { reach = $0 }
-                            .offset(y: lowered && !reduceMotion ? drop : 0)
+                            .offset(y: lowered && !reduceMotion ? parked : 0)
                             .opacity(lowered && reduceMotion ? 0 : 1)
                             .allowsHitTesting(isPresented)
                             .accessibilityHidden(!isPresented)
@@ -302,6 +314,10 @@ private struct TrayHost<Card: View>: ViewModifier {
             .environment(\.tray, context(gen))
             .accessibilityHidden(nested != nil)
             .frame(maxWidth: .infinity, maxHeight: kind == .tall ? tallMax : nil, alignment: .top)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            // As tall as it was while it falls: the keyboard going must not
+            // grow it upward on the way down.
+            .frame(height: held, alignment: .top)
             .overlay { nestedLayer }
             .clipShape(shape)
             .background {

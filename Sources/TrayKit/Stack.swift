@@ -226,15 +226,14 @@ private struct TrayStackHeader: View {
                     .transition(reduceMotion ? AnyTransition.identity : AnyTransition.opacity.combined(with: .scale(scale: 0.6)))
             }
             ZStack(alignment: .leading) {
-                // Holds the row's width with no title, so × stays its own
-                // 44pt circle rather than the whole header.
-                Color.clear.frame(height: 1).accessibilityHidden(true)
                 if let title = bar.title {
                     Text(title)
                         .font(stepped ? .system(.title3, design: style.design).weight(.semibold)
                                       : .system(.title2, design: style.design).weight(.bold))
                         .lineLimit(stepped ? 1 : 2)
                         .accessibilityAddTraits(.isHeader)
+                        // A drag on it is the header's.
+                        .allowsHitTesting(false)
                         .id(nav.steps.last?.id)
                         // One title at a time: the old one gone before the
                         // next appears, so they never print over each other.
@@ -255,10 +254,13 @@ private struct TrayStackHeader: View {
         .padding(.top, 12)
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity)
-        .background(style.surface)
-        .contentShape(Rectangle())
-        .gesture(TrayDragGesture.make(tray))
-        .accessibilityElement(children: .contain)
+        // The drag on what's behind the buttons, not on the row: a row with
+        // a gesture and one button in it gives VoiceOver and taps that
+        // button's frame as the whole row.
+        .background {
+            Rectangle().fill(style.surface)
+                .gesture(TrayDragGesture.make(tray))
+        }
     }
 }
 
