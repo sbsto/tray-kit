@@ -61,6 +61,8 @@ public struct TrayStyle: Sendable {
     /// A hairline round the tray, for night.
     public var edge: Color
     public var accent: Color
+    /// Text and glyphs on the accent: dark on a bright one.
+    public var onAccent: Color
     public var danger: Color
     public var radius: CGFloat
     public var inset: CGFloat
@@ -75,7 +77,7 @@ public struct TrayStyle: Sendable {
 
     public init(surface: Color = TrayLook.plain, card: Color = TrayLook.card, control: Color = TrayLook.control,
                 glyph: Color = Color.primary.opacity(0.75), scrim: Color = TrayLook.scrim, edge: Color = TrayLook.edge,
-                accent: Color = .blue, danger: Color = TrayLook.danger, radius: CGFloat = 38, inset: CGFloat = 10,
+                accent: Color = .blue, onAccent: Color = .white, danger: Color = TrayLook.danger, radius: CGFloat = 38, inset: CGFloat = 10,
                 shadow: Double = 0.16, design: Font.Design = .default, padding: CGFloat = 22, actionPadding: CGFloat = 22,
                 clearance: CGFloat = 60) {
         self.surface = surface
@@ -85,6 +87,7 @@ public struct TrayStyle: Sendable {
         self.scrim = scrim
         self.edge = edge
         self.accent = accent
+        self.onAccent = onAccent
         self.danger = danger
         self.radius = radius
         self.inset = inset

@@ -362,10 +362,10 @@ private struct TrayHeaderAction: View {
         Button(action: action.perform) {
             ZStack {
                 Text(action.title).opacity(action.busy ? 0 : 1)
-                if action.busy { TraySpinner(size: 15).foregroundStyle(.white) }
+                if action.busy { TraySpinner(size: 15).foregroundStyle(style.onAccent) }
             }
             .font(.system(.body, design: style.design).weight(.semibold))
-            .foregroundStyle(Color.white)
+            .foregroundStyle(style.onAccent)
             .padding(.horizontal, 16)
             .frame(minHeight: 34)
             .background(style.accent, in: Capsule())
