@@ -1,6 +1,32 @@
 #if canImport(UIKit) && (DEBUG || TRAY_TRACE)
 import QuartzCore
+import TrayCore
 import UIKit
+
+/// Every tray transition held to `TrayFrameGate`, in debug and trace builds
+/// only. A driver names each transition before it starts, then asks for
+/// the verdict once the last has run.
+@MainActor public enum TrayGate {
+    /// The transition about to run, by a fixed name ("you>connections"),
+    /// never by a page's title.
+    public static var label = "-"
+    private static var results: [(label: String, event: String, faults: [TrayFrameGate.Fault])] = []
+
+    static func record(event: String, faults: [TrayFrameGate.Fault]) {
+        results.append((label, event, faults))
+        print("TRAY gate \(faults.isEmpty ? "PASS" : "FAIL") \(label) \(event)" + faults.map { " " + $0.description }.joined())
+    }
+
+    /// Ends the sample under way, prints every failure and one verdict
+    /// line, and says whether all passed.
+    @discardableResult public static func finish() -> Bool {
+        TrayTrace.flush()
+        let failed = results.filter { !$0.faults.isEmpty }
+        for f in failed { print("TRAY gate failed \(f.label) \(f.event)" + f.faults.map { " " + $0.description }.joined()) }
+        print("TRAY GATE \(failed.isEmpty && !results.isEmpty ? "PASS" : "FAIL") transitions=\(results.count) failed=\(failed.count)")
+        return failed.isEmpty && !results.isEmpty
+    }
+}
 
 /// A debug-only timeline of a tray's sizing and frames, run with the
 /// `-trayTrace` launch argument. Each mark (a rise, a fall, a step in or
@@ -32,6 +58,14 @@ import UIKit
         sampler = Sampler(event: event, start: start)
     }
 
+    /// The tray sized itself: more than once in a transition is a retarget.
+    static func fitted() { sampler?.fits += 1 }
+
+    static func flush() {
+        sampler?.finish()
+        sampler = nil
+    }
+
     static func log(_ text: @autoclosure () -> String) {
         guard on else { return }
         print(String(format: "TRAY t=%.1f ", (CACurrentMediaTime() - start) * 1000) + text())
@@ -43,6 +77,7 @@ import UIKit
         var link: CADisplayLink?
         var stamps: [CFTimeInterval] = []
         var expected: CFTimeInterval = 1.0 / 60
+        var fits = 0
 
         init(event: String, start: CFTimeInterval) {
             self.event = event
@@ -65,7 +100,10 @@ import UIKit
             link.invalidate()
             self.link = nil
             let deltas = zip(stamps.dropFirst(), stamps).map { ($0 - $1) * 1000 }
-            guard !deltas.isEmpty else { return }
+            guard !deltas.isEmpty else {
+                TrayGate.record(event: event, faults: [.short(frames: 0)])
+                return
+            }
             let sorted = deltas.sorted()
             let p = { (q: Double) in sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * q))] }
             let budget = expected * 1000
@@ -75,6 +113,7 @@ import UIKit
                          event, deltas.count, budget, p(0.5), p(0.95), sorted.last!, over,
                          deltas.filter { $0 > 16.7 }.count, deltas.filter { $0 > 8.3 }.count))
             print("TRAY deltas \(event) [\(list)]")
+            TrayGate.record(event: event, faults: TrayFrameGate.judge(deltas: deltas, budget: budget, fits: fits))
         }
     }
 }
@@ -89,5 +128,6 @@ import CoreGraphics
     @inline(__always) static func geometry(depth: Int, content: CGFloat, top: CGFloat, bottom: CGFloat,
                                            container: CGFloat, offset: CGFloat) {}
     @inline(__always) static func log(_ text: @autoclosure () -> String) {}
+    @inline(__always) static func fitted() {}
 }
 #endif

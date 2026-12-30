@@ -519,8 +519,8 @@ private struct TrayHost<Card: View>: ViewModifier {
                 TrayTrace.log("fit \(machine.fitted ?? -1) -> \(h ?? -1) \(machine.fitting(h, generation: gen)) cap=\(cap) tallMax=\(tallMax)")
                 switch machine.fitting(h, generation: gen) {
                 case .none: break
-                case .instant: machine.fit(h)
-                case .animated: withAnimation(motion) { machine.fit(h) }
+                case .instant: TrayTrace.fitted(); machine.fit(h)
+                case .animated: TrayTrace.fitted(); withAnimation(motion) { machine.fit(h) }
                 }
             },
             expand: { on in
