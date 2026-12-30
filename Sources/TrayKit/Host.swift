@@ -258,7 +258,7 @@ private struct TrayHost<Card: View>: ViewModifier {
         // From the next frame, once it's laid out below the edge, for this
         // showing only: a quick close and reopen has its own.
         let rising = slot
-        DispatchQueue.main.async {
+        TrayNextFrame.run(fresh: true) {
             guard isPresented, slot == rising else { return }
             var quiet = Transaction()
             quiet.disablesAnimations = true
@@ -278,7 +278,7 @@ private struct TrayHost<Card: View>: ViewModifier {
         let falling = slot
         // It sets off on the next frame: whatever its closing changes on
         // the page under it lands in this one, never in the fall's first.
-        TrayNextFrame.run {
+        TrayNextFrame.run(fresh: true) {
             guard settingOff == falling else { return }
             settingOff = nil
             guard !isPresented, slot == falling else { return }

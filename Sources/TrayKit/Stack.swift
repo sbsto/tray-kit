@@ -91,7 +91,7 @@ public struct TrayAction: Equatable {
     /// In once it has measured, or after a few frames for a page that never
     /// says how tall it is.
     private func reveal(_ id: UUID, frames: Int) {
-        TrayNextFrame.run { [weak self] in
+        TrayNextFrame.run(fresh: true) { [weak self] in
             guard let self, staged.contains(id) else { return }
             let step = steps.first { $0.id == id }
             if step?.bar.height == nil, !(step?.full ?? true), frames < 2 {
@@ -526,16 +526,29 @@ private struct StackFit: Equatable {
 /// Runs once on the next display frame, after the one carrying what was
 /// just changed has been committed.
 @MainActor enum TrayNextFrame {
-    static func run(_ work: @escaping @MainActor () -> Void) {
-        let link = CADisplayLink(target: Target(work), selector: #selector(Target.tick(_:)))
+    /// `fresh`: only at the top of a frame. A frame reached late (the one
+    /// before ran long, laying out what's about to move) waits for the
+    /// next, so a motion never starts with its first frame half spent.
+    static func run(fresh: Bool = false, _ work: @escaping @MainActor () -> Void) {
+        let link = CADisplayLink(target: Target(fresh: fresh, work), selector: #selector(Target.tick(_:)))
         link.add(to: .main, forMode: .common)
     }
 
     private final class Target: NSObject {
         let work: @MainActor () -> Void
-        init(_ work: @escaping @MainActor () -> Void) { self.work = work }
+        let fresh: Bool
+        var waits = 0
+        init(fresh: Bool, _ work: @escaping @MainActor () -> Void) {
+            self.fresh = fresh
+            self.work = work
+        }
 
         @objc func tick(_ link: CADisplayLink) {
+            let budget = link.targetTimestamp - link.timestamp
+            if fresh, waits < 2, CACurrentMediaTime() - link.timestamp > budget * 0.3 {
+                waits += 1
+                return
+            }
             link.invalidate()
             MainActor.assumeIsolated { work() }
         }
