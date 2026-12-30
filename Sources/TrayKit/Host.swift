@@ -225,6 +225,7 @@ private struct TrayHost<Card: View>: ViewModifier {
     private var drop: CGFloat { reach > 0 ? reach + 40 : max(room, 1000) + 80 }
 
     private func rise() {
+        TrayTrace.mark("rise")
         if !mounted {
             var quiet = Transaction()
             quiet.disablesAnimations = true
@@ -253,11 +254,13 @@ private struct TrayHost<Card: View>: ViewModifier {
             var quiet = Transaction()
             quiet.disablesAnimations = true
             withTransaction(quiet) { held = nil }
+            TrayTrace.log("rise animates")
             withAnimation(motion) { lowered = false }
         }
     }
 
     private func fall() {
+        TrayTrace.mark("fall")
         // A pulled card falls from where the finger left it: the pull and
         // the fall in one animation.
         var quiet = Transaction()
@@ -294,7 +297,7 @@ private struct TrayHost<Card: View>: ViewModifier {
                         // insets and the same reach under the home indicator.
                         Color.clear
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cap = $0 }
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { TrayTrace.log("cap \($0)"); cap = $0 }
                             .padding(.bottom, style.inset)
                             .padding(.top, 6)
                             .ignoresSafeArea(.container, edges: .bottom)
@@ -320,7 +323,7 @@ private struct TrayHost<Card: View>: ViewModifier {
                             .onGeometryChange(for: CGFloat.self) { proxy in
                                 // From the card's top to the bottom of the screen.
                                 proxy.size.height + proxy.safeAreaInsets.bottom
-                            } action: { if c.live { reach = $0 } }
+                            } action: { if c.live { TrayTrace.log("reach \($0)"); reach = $0 } }
                             .offset(y: c.live ? (lowered && !reduceMotion ? parked : 0) : (reduceMotion ? 0 : c.parked))
                             .opacity(c.live ? (lowered && reduceMotion ? 0 : 1) : (reduceMotion ? 0 : 1))
                             .allowsHitTesting(c.live && isPresented)
@@ -399,7 +402,7 @@ private struct TrayHost<Card: View>: ViewModifier {
             .environment(\.trayFrozen, !c.live || closing)
             .accessibilityHidden(nested != nil)
             .frame(maxWidth: .infinity, maxHeight: c.live && kind == .tall ? tallMax : nil, alignment: .top)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if c.live { height = $0 } }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if c.live { TrayTrace.log("card height \($0)"); height = $0 } }
             // As tall as it was while it falls: the keyboard going must not
             // grow it upward on the way down.
             .frame(height: c.held, alignment: .top)
@@ -513,6 +516,7 @@ private struct TrayHost<Card: View>: ViewModifier {
             },
             fit: { height in
                 let h = height.map(Double.init)
+                TrayTrace.log("fit \(machine.fitted ?? -1) -> \(h ?? -1) \(machine.fitting(h, generation: gen)) cap=\(cap) tallMax=\(tallMax)")
                 switch machine.fitting(h, generation: gen) {
                 case .none: break
                 case .instant: machine.fit(h)

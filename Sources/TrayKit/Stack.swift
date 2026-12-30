@@ -12,11 +12,15 @@ import TrayCore
     @ObservationIgnored private var page = TrayPageHeight()
 
     func measured(_ value: CGFloat, under: Bool) {
-        if page.measured(Double(value), under: under) { height = page.height.map { CGFloat($0) } }
+        let changed = page.measured(Double(value), under: under)
+        TrayTrace.log("measured \(title ?? "?") \(value) under=\(under) changed=\(changed)")
+        if changed { height = page.height.map { CGFloat($0) } }
     }
 
     func settledOnTop() {
-        if page.settledOnTop() { height = page.height.map { CGFloat($0) } }
+        let changed = page.settledOnTop()
+        TrayTrace.log("settledOnTop \(title ?? "?") changed=\(changed) height=\(page.height ?? -1)")
+        if changed { height = page.height.map { CGFloat($0) } }
     }
 }
 
@@ -63,6 +67,7 @@ public struct TrayAction: Equatable {
     public init() {}
 
     public func push(id: UUID = UUID(), full: Bool = false, onGone: @escaping () -> Void = {}, _ view: some View) {
+        TrayTrace.mark("push")
         order.push(id)
         steps.removeAll { $0.id == id }
         steps.append(Step(id: id, view: AnyView(view), full: full, onGone: onGone))
@@ -73,6 +78,7 @@ public struct TrayAction: Equatable {
     public func pop(_ id: UUID) {
         let gone = order.pop(id)
         guard !gone.isEmpty else { return }
+        TrayTrace.mark("back")
         let leaving = gone.compactMap { g in steps.first { $0.id == g } }
         steps.removeAll { gone.contains($0.id) }
         leaving.forEach { $0.onGone() }
@@ -157,6 +163,7 @@ public struct TrayStack<Root: View>: View {
         })
         .animation(reduceMotion ? nil : TrayLook.spring, value: nav.steps.map(\.id))
         .onChange(of: wanted, initial: true) { _, height in
+            TrayTrace.log("wanted \(height ?? -1) header=\(header) top=\(top.title ?? "?")")
             if let height {
                 tray?.fit(height)
             } else {
@@ -186,6 +193,7 @@ public struct TrayStack<Root: View>: View {
                 bar.measured(height, under: depth < nav.steps.count)
             }
             .onChange(of: under) { _, now in
+                TrayTrace.log("under \(bar.title ?? "?") \(now)")
                 guard !now else { return }
                 // Back on top and not measured again once the tray has
                 // settled: what it measured under still holds.
