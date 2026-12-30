@@ -171,7 +171,7 @@ public struct TrayPill: View {
     public var body: some View {
         Button(action: action) {
             Text(title).font(.system(.body, design: style.design).weight(.semibold))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(destructive ? Color.white : style.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .background(destructive ? style.danger : style.accent, in: Capsule())
                 .opacity(enabled ? 1 : 0.4)
