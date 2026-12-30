@@ -1,0 +1,430 @@
+#if canImport(UIKit)
+import SwiftUI
+import TrayCore
+import UIKit
+
+// Floating inset trays: a card that rises over the live screen, inset from
+// its edges, with round controls, one task each, and a full-width pill.
+// Small trays size to what's in them and scroll past the room there is.
+// Tall ones hold steps, each only as tall as its page, the tray changing
+// height as you go, and a long one taking the whole screen.
+
+// MARK: Context
+
+/// What a tray's contents can ask of the tray they're in. Each showing has
+/// its own, so a late completion can't close or lock the tray that
+/// replaced it.
+public struct TrayContext {
+    /// Busy: the ×, ←, scrim and drag can't close it.
+    public let locked: Bool
+    public let dismiss: () -> Void
+    public let setBusy: (UUID, Bool) -> Void
+    public let dragChanged: (CGFloat) -> Void
+    public let dragEnded: (CGFloat, CGFloat) -> Void
+    /// A confirmation inside the tray, over all of it.
+    public let present: (TrayConfirmRequest) -> Void
+    public let withdraw: (UUID) -> Void
+    /// A tall tray's height: nil is all the room there is.
+    public let fit: (CGFloat?) -> Void
+    /// The whole screen, for a step too long for a tray.
+    public let expand: (Bool) -> Void
+    /// The tallest a page can be before it scrolls.
+    public var room: CGFloat
+}
+
+public extension EnvironmentValues {
+    @Entry var tray: TrayContext? = nil
+
+    /// Closes the tray this view is in. Late, after it closed or was
+    /// replaced, it does nothing: it only ever closes its own.
+    var trayDismiss: () -> Void { tray?.dismiss ?? {} }
+}
+
+/// Whether any tray is busy with something that mustn't be cut short
+/// (pairing, a sign-out): what would close it (a notification's tap) waits.
+@MainActor @Observable public final class TrayActivity {
+    public static let shared = TrayActivity()
+    public private(set) var busy = false
+    private var holders: Set<UUID> = []
+
+    public func set(_ holder: UUID, _ on: Bool) {
+        if on { holders.insert(holder) } else { holders.remove(holder) }
+        if busy != !holders.isEmpty { busy = !holders.isEmpty }
+    }
+}
+
+/// How many trays are up, so an edge swipe back waits for them.
+@MainActor public enum TrayPresence {
+    public private(set) static var open = 0
+    static func count(_ up: Bool) { open = max(0, open + (up ? 1 : -1)) }
+}
+
+/// VoiceOver's move into a tray, a step or a confirmation, once the change
+/// has landed and its transition has run: posted with the state change, it
+/// lands on what's leaving.
+@MainActor enum TrayVoice {
+    static func moved() {
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
+        }
+    }
+}
+
+public struct TrayConfirmSpec {
+    public let title: String
+    public let message: String?
+    public let action: String
+    public let destructive: Bool
+    public let perform: () -> Void
+
+    public init(title: String, message: String?, action: String, destructive: Bool, perform: @escaping () -> Void) {
+        self.title = title
+        self.message = message
+        self.action = action
+        self.destructive = destructive
+        self.perform = perform
+    }
+}
+
+public struct TrayConfirmRequest: Identifiable {
+    public let id = UUID()
+    public let spec: TrayConfirmSpec
+    public let onClose: () -> Void
+}
+
+public extension View {
+    /// A floating tray over this view while `isPresented`.
+    func floatingTray<Card: View>(isPresented: Binding<Bool>, kind: TrayKind = .small,
+                                  @ViewBuilder content: @escaping () -> Card) -> some View {
+        modifier(TrayHost(isPresented: isPresented, identity: nil, kind: kind, card: content))
+    }
+
+    /// A tray for `item`. Another item while it's up is a fresh showing in
+    /// place; as it closes it keeps showing the item it was for.
+    func floatingTray<Item: Identifiable, Card: View>(item: Binding<Item?>, kind: TrayKind = .small,
+                                                      @ViewBuilder content: @escaping (Item) -> Card) -> some View {
+        modifier(TrayHost(isPresented: Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } }),
+                          identity: item.wrappedValue.map { AnyHashable($0.id) }, kind: kind) {
+            TrayItemContent(item: item.wrappedValue, content: content)
+        })
+    }
+
+    /// While `busy`, the tray this is in can't be closed by hand.
+    func trayBusy(_ busy: Bool) -> some View { modifier(TrayBusy(busy: busy)) }
+
+    /// An "are you sure" tray. Inside a tray it rises over that whole tray.
+    func trayConfirm(_ title: String, isPresented: Binding<Bool>, action: String, destructive: Bool = true,
+                     message: String? = nil, perform: @escaping () -> Void) -> some View {
+        modifier(TrayConfirmModifier(isPresented: isPresented) {
+            TrayConfirmSpec(title: title, message: message, action: action, destructive: destructive, perform: perform)
+        })
+    }
+
+    func trayConfirm<T>(item: Binding<T?>, title: @escaping (T) -> String, action: String, destructive: Bool = true,
+                        message: @escaping (T) -> String? = { _ in nil }, perform: @escaping (T) -> Void) -> some View {
+        modifier(TrayConfirmModifier(isPresented: Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })) {
+            guard let value = item.wrappedValue else { return nil }
+            return TrayConfirmSpec(title: title(value), message: message(value), action: action, destructive: destructive) { perform(value) }
+        })
+    }
+}
+
+/// The item a tray is for, and as it flies away, the last one it was for.
+private struct TrayItemContent<Item: Identifiable, Card: View>: View {
+    let item: Item?
+    let content: (Item) -> Card
+    @State private var memory = TrayItemMemory<Item>()
+
+    var body: some View {
+        let shown = item ?? memory.last
+        Group {
+            if let shown { content(shown).id(shown.id) }
+        }
+        .onChange(of: item?.id, initial: true) { _, _ in _ = memory.shown(item) }
+    }
+}
+
+// MARK: Host
+
+private struct TrayHost<Card: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let identity: AnyHashable?
+    let kind: TrayKind
+    let card: () -> Card
+
+    @State private var machine = TrayMachine()
+    @State private var nested: TrayConfirmRequest?
+    @State private var holder = UUID()
+    @State private var counted = false
+    @State private var room: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.trayStyle) private var style
+
+    init(isPresented: Binding<Bool>, identity: AnyHashable?, kind: TrayKind, @ViewBuilder card: @escaping () -> Card) {
+        _isPresented = isPresented
+        self.identity = identity
+        self.kind = kind
+        self.card = card
+    }
+
+    private var expanded: Bool { machine.expanded }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: expanded ? 0 : style.radius, style: .continuous) }
+    private var motion: Animation { reduceMotion ? TrayLook.fade : TrayLook.spring }
+
+    func body(content: Content) -> some View {
+        content
+            // While a tray is up, VoiceOver stays in it.
+            .accessibilityHidden(isPresented)
+            .overlay {
+                ZStack(alignment: .bottom) {
+                    if isPresented {
+                        style.scrim
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
+                            .onTapGesture { closeByHand() }
+                            .transition(.asymmetric(insertion: .opacity.animation(TrayLook.scrimIn),
+                                                    removal: .opacity.animation(TrayLook.scrimOut)))
+                            .accessibilityHidden(true)
+                            .zIndex(0)
+                        // Above the scrim as it goes too, or the fading scrim
+                        // draws over it and greys the leaving tray.
+                        frame
+                            // It rises whole from below the screen, as a solid
+                            // thing: never fading, which reads as a pop.
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                            .zIndex(1)
+                    }
+                }
+                .animation(motion, value: isPresented)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+            }
+            .onChange(of: isPresented, initial: true) { was, now in
+                // A showing is new from the moment the last one goes, so the
+                // tray rising now keeps its identity and its transition.
+                machine.presented(now)
+                nested = nil
+                if now { resignFocus() }
+                count(now)
+                if was != now { TrayVoice.moved() }
+            }
+            .onChange(of: machine.locked) { _, now in TrayActivity.shared.set(holder, now) }
+            .onDisappear {
+                TrayActivity.shared.set(holder, false)
+                count(false)
+            }
+            .onChange(of: identity) { old, new in
+                // Another item while one is up: fresh state in place. Opening
+                // and closing are the presentation's own.
+                guard TrayMachine.isReplacement(old: old, new: new, presented: isPresented) else { return }
+                machine.replaced()
+                nested = nil
+            }
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: isPresented) { _, now in now }
+    }
+
+    /// A tall tray hugs its page up to the room there is, by layout: the
+    /// keyboard or a rotation shrinking the room moves it in the same
+    /// animation, never a frame later.
+    private var tallMax: CGFloat {
+        if expanded { return .infinity }
+        return machine.fitted.map { CGFloat($0) } ?? .infinity
+    }
+
+    private var frame: some View {
+        let gen = machine.generation
+        return card()
+            .id(gen)
+            // One showing giving way to the next in place: never both readable.
+            .transition(reduceMotion ? .opacity : TrayLook.swapTransition)
+            .environment(\.tray, context(gen))
+            .accessibilityHidden(nested != nil)
+            .frame(maxWidth: .infinity, maxHeight: kind == .tall ? tallMax : nil, alignment: .top)
+            .overlay { nestedLayer }
+            .clipShape(shape)
+            .background {
+                // Full screen, the surface runs up under the status bar. The
+                // shadow on the shape alone: on the whole view it would haze
+                // every field inside.
+                shape.fill(style.surface)
+                    .shadow(color: .black.opacity(expanded ? 0 : style.shadow), radius: 28, y: 8)
+                    .ignoresSafeArea(.container, edges: expanded ? [.top, .bottom] : [])
+            }
+            .overlay { shape.strokeBorder(style.edge, lineWidth: 0.5).opacity(expanded ? 0 : 1).allowsHitTesting(false) }
+            .padding(.horizontal, expanded ? 0 : style.inset)
+            .padding(.bottom, expanded ? 0 : style.inset)
+            .padding(.top, expanded ? 0 : kind == .tall ? 6 : style.clearance)
+            // A sheet's fields move with the card as it rises, never on their own.
+            .modifier(TrayGeometryGroup(on: kind == .small))
+            .offset(y: machine.offset)
+            // Floating, it sits an inset above the screen's edge, or the
+            // keyboard's; full screen, only its surface runs under the home
+            // indicator, not its content.
+            .ignoresSafeArea(.container, edges: expanded ? [] : .bottom)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape) { closeByHand() }
+    }
+
+    @ViewBuilder private var nestedLayer: some View {
+        ZStack(alignment: .bottom) {
+            if let request = nested {
+                style.scrim
+                    .contentShape(Rectangle())
+                    .onTapGesture { closeNested() }
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+                TrayConfirm(spec: request.spec, close: { closeNested() }) {
+                    closeNested()
+                    request.spec.perform()
+                }
+                .background(style.surface, in: nestedShape)
+                .clipShape(nestedShape)
+                .overlay { nestedShape.strokeBorder(style.edge, lineWidth: 0.5).allowsHitTesting(false) }
+                .padding(style.inset)
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape) { closeNested() }
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(motion, value: nested?.id)
+    }
+
+    private var nestedShape: RoundedRectangle { RoundedRectangle(cornerRadius: style.radius - 4, style: .continuous) }
+
+    private func resignFocus() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    private func count(_ up: Bool) {
+        guard up != counted else { return }
+        counted = up
+        TrayPresence.count(up)
+    }
+
+    private func closeByHand() {
+        switch machine.handClose {
+        case .nested: closeNested()
+        case .refuse: break
+        case .close: isPresented = false
+        }
+    }
+
+    private func closeNested() {
+        let request = nested
+        _ = machine.closeNested()
+        nested = nil
+        request?.onClose()
+        // VoiceOver goes back to the tray under it.
+        if request != nil { TrayVoice.moved() }
+    }
+
+    private func context(_ gen: Int) -> TrayContext {
+        TrayContext(
+            locked: machine.locked,
+            dismiss: {
+                guard machine.owns(gen), isPresented else { return }
+                isPresented = false
+            },
+            setBusy: { key, on in machine.setBusy(key, on, generation: gen) },
+            dragChanged: { height in machine.dragChanged(Double(height), generation: gen) },
+            dragEnded: { height, predicted in
+                var next = machine
+                switch next.dragEnded(Double(height), predicted: Double(predicted), generation: gen) {
+                case .close?: isPresented = false
+                case .settle?: withAnimation(motion) { machine = next }
+                case nil: break
+                }
+            },
+            present: { request in
+                guard machine.present(nested: request.id, generation: gen) else { return }
+                nested = request
+                TrayVoice.moved()
+            },
+            withdraw: { id in
+                guard machine.withdraw(id) else { return }
+                nested = nil
+                TrayVoice.moved()
+            },
+            fit: { height in
+                let h = height.map(Double.init)
+                switch machine.fitting(h, generation: gen, reduceMotion: reduceMotion) {
+                case .none: break
+                case .instant: machine.fit(h)
+                case .spring: withAnimation(TrayLook.spring) { machine.fit(h) }
+                }
+            },
+            expand: { on in
+                guard machine.expanding(on, generation: gen) else { return }
+                withAnimation(motion) { machine.expand(on) }
+            },
+            room: max(room - 6 - style.inset, 240)
+        )
+    }
+}
+
+/// Fixed for a host's life, so it never changes the card's identity.
+private struct TrayGeometryGroup: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.geometryGroup() } else { content }
+    }
+}
+
+private struct TrayBusy: ViewModifier {
+    let busy: Bool
+    @Environment(\.tray) private var tray
+    @State private var key = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: busy, initial: true) { _, now in tray?.setBusy(key, now) }
+            .onDisappear { tray?.setBusy(key, false) }
+    }
+}
+
+private struct TrayConfirmModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    let spec: () -> TrayConfirmSpec?
+    @Environment(\.tray) private var tray
+    @State private var shown: TrayConfirmSpec?
+    @State private var request: UUID?
+
+    func body(content: Content) -> some View {
+        Group {
+            if tray != nil {
+                content
+            } else {
+                content.floatingTray(isPresented: $isPresented) {
+                    // What's asked now, else what was asked as it closes.
+                    if let active = (isPresented ? spec() : nil) ?? shown {
+                        TrayConfirm(spec: active) {
+                            isPresented = false
+                            active.perform()
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: isPresented, initial: true) { _, now in
+            if now {
+                guard let s = spec() else { isPresented = false; return }
+                shown = s
+                if let tray {
+                    let r = TrayConfirmRequest(spec: s) { isPresented = false }
+                    request = r.id
+                    tray.present(r)
+                }
+            } else if let id = request {
+                request = nil
+                tray?.withdraw(id)
+            }
+        }
+        .onDisappear {
+            if let id = request { tray?.withdraw(id) }
+        }
+    }
+}
+#endif

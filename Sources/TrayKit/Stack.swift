@@ -1,0 +1,415 @@
+#if canImport(UIKit)
+import SwiftUI
+import TrayCore
+
+/// What a step shows in the tray's one header (its title, the one thing it
+/// does), and how tall it wants to be.
+@MainActor @Observable final class TrayStepBar {
+    var title: String?
+    var action: TrayAction?
+    /// What the tray is sized to while this page is on top.
+    private(set) var height: CGFloat?
+    @ObservationIgnored private var page = TrayPageHeight()
+
+    func measured(_ value: CGFloat, under: Bool) {
+        if page.measured(Double(value), under: under) { height = page.height.map { CGFloat($0) } }
+    }
+
+    func settledOnTop() {
+        if page.settledOnTop() { height = page.height.map { CGFloat($0) } }
+    }
+}
+
+/// A header's action. Equal when it reads and acts the same, whatever closure.
+public struct TrayAction: Equatable {
+    public let title: String
+    public var enabled = true
+    public var busy = false
+    public let perform: () -> Void
+
+    public init(title: String, enabled: Bool = true, busy: Bool = false, perform: @escaping () -> Void) {
+        self.title = title
+        self.enabled = enabled
+        self.busy = busy
+        self.perform = perform
+    }
+
+    public static func == (a: TrayAction, b: TrayAction) -> Bool {
+        a.title == b.title && a.enabled == b.enabled && a.busy == b.busy
+    }
+}
+
+/// A tall tray's steps above its first page, the one on top last.
+@MainActor @Observable public final class TrayNavigator {
+    @MainActor final class Step: Identifiable {
+        let id: UUID
+        let view: AnyView
+        /// Too long for a tray: the tray takes the whole screen for it.
+        let full: Bool
+        let bar = TrayStepBar()
+        let onGone: () -> Void
+
+        init(id: UUID, view: AnyView, full: Bool, onGone: @escaping () -> Void) {
+            self.id = id
+            self.view = view
+            self.full = full
+            self.onGone = onGone
+        }
+    }
+
+    private(set) var steps: [Step] = []
+    private var order = TrayStepStack<UUID>()
+
+    public init() {}
+
+    public func push(id: UUID = UUID(), full: Bool = false, onGone: @escaping () -> Void = {}, _ view: some View) {
+        order.push(id)
+        steps.removeAll { $0.id == id }
+        steps.append(Step(id: id, view: AnyView(view), full: full, onGone: onGone))
+        TrayVoice.moved()
+    }
+
+    /// The step and everything over it.
+    public func pop(_ id: UUID) {
+        let gone = order.pop(id)
+        guard !gone.isEmpty else { return }
+        let leaving = gone.compactMap { g in steps.first { $0.id == g } }
+        steps.removeAll { gone.contains($0.id) }
+        leaving.forEach { $0.onGone() }
+        TrayVoice.moved()
+    }
+
+    public func back() {
+        if let top = order.top { pop(top) }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry public var trayNavigator: TrayNavigator? = nil
+    @Entry var trayStepBar: TrayStepBar? = nil
+    /// Out of this step, back to the one under it.
+    @Entry public var trayBack: TrayBack? = nil
+}
+
+/// Out of one step: equal by the step, so its readers don't redraw on
+/// every update the way a stored closure would make them.
+public struct TrayBack: Equatable {
+    let step: UUID
+    weak var navigator: TrayNavigator?
+
+    @MainActor public func callAsFunction() { navigator?.pop(step) }
+
+    public static func == (a: TrayBack, b: TrayBack) -> Bool { a.step == b.step && a.navigator === b.navigator }
+}
+
+/// A tall tray's steps, the Family way: one header for all of them (← to
+/// step back, the title, the step's action, ×), never a bar per page.
+/// Stepping in, the page recedes and the next comes into focus over it as
+/// the tray grows or shrinks to fit; stepping back runs it in reverse. Each
+/// page under the top one keeps its state, out of sight. Dragging the
+/// header down closes the tray. While the tray is busy nothing can step
+/// in or out, so the page holding the lock stays.
+public struct TrayStack<Root: View>: View {
+    let root: Root
+    /// The first page takes the whole screen (pairing's camera).
+    var full = false
+    @Environment(\.tray) private var tray
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var nav = TrayNavigator()
+    @State private var rootBar = TrayStepBar()
+    @State private var header: CGFloat = 0
+
+    public init(full: Bool = false, @ViewBuilder root: () -> Root) {
+        self.full = full
+        self.root = root()
+    }
+
+    private var top: TrayStepBar { nav.steps.last?.bar ?? rootBar }
+    private var locked: Bool { tray?.locked == true }
+    /// The page on top and the header over it.
+    private var wanted: CGFloat? {
+        TrayPageHeight.wanted(page: top.height.map(Double.init), header: Double(header)).map { CGFloat($0) }
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            TrayStackHeader(nav: nav, bar: top, locked: locked)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { header = $0 }
+            ZStack(alignment: .top) {
+                page(root, bar: rootBar, depth: 0)
+                ForEach(Array(nav.steps.enumerated()), id: \.element.id) { i, step in
+                    page(step.view, bar: step.bar, depth: i + 1)
+                        .environment(\.trayBack, TrayBack(step: step.id, navigator: nav))
+                        .transition(reduceMotion ? .opacity : TrayLook.stepTransition)
+                        .zIndex(Double(i + 1))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .clipped()
+            .scrollContentBackground(.hidden)
+            .disabled(locked)
+        }
+        .environment(\.trayNavigator, nav)
+        .environment(\.tray, tray.map { outer in
+            var inner = outer
+            inner.room = max(outer.room - header, 0)
+            return inner
+        })
+        .animation(reduceMotion ? TrayLook.fade : TrayLook.spring, value: nav.steps.map(\.id))
+        .onChange(of: wanted, initial: true) { _, height in
+            if let height {
+                tray?.fit(height)
+            } else {
+                // A page that doesn't scroll never says how tall it is: it
+                // gets all the room, once it's had its first layout.
+                let id = nav.steps.last?.id
+                DispatchQueue.main.async {
+                    guard nav.steps.last?.id == id, top.height == nil else { return }
+                    tray?.fit(nil)
+                }
+            }
+        }
+        .onChange(of: nav.steps.last?.full ?? full, initial: true) { _, full in tray?.expand(full) }
+    }
+
+    /// A page at its depth: on top it's in focus; under, it has receded.
+    private func page(_ content: some View, bar: TrayStepBar, depth: Int) -> some View {
+        let under = depth < nav.steps.count
+        return content
+            .environment(\.trayStepBar, bar)
+            .scrollBounceBehavior(.basedOnSize)
+            // How tall the page wants to be: everything on it and its insets.
+            .onScrollGeometryChange(for: CGFloat.self) { g in
+                (g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom).rounded(.up)
+            } action: { _, height in
+                // Only the page on top sizes the tray.
+                bar.measured(height, under: depth < nav.steps.count)
+            }
+            .onChange(of: under) { _, now in
+                guard !now else { return }
+                // Back on top and not measured again once the tray has
+                // settled: what it measured under still holds.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    guard depth >= nav.steps.count else { return }
+                    bar.settledOnTop()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .opacity(under ? 0 : 1)
+            // Gone before the next page is fully in, so the two never read
+            // over each other; back on top, it waits a beat for that one.
+            .animation(reduceMotion ? TrayLook.fade : under ? TrayLook.fadeOut : TrayLook.backIn, value: under)
+            .scaleEffect(under && !reduceMotion ? 0.94 : 1)
+            .allowsHitTesting(!under)
+            .accessibilityHidden(under)
+    }
+}
+
+/// The one header over a tall tray's steps. On the first page, its title
+/// large; a step in, ← beside the step's title and its action before ×.
+private struct TrayStackHeader: View {
+    let nav: TrayNavigator
+    let bar: TrayStepBar
+    let locked: Bool
+    @Environment(\.tray) private var tray
+    @Environment(\.trayStyle) private var style
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let stepped = !nav.steps.isEmpty
+        HStack(spacing: 4) {
+            if stepped {
+                TrayCircleButton("chevron.left", label: "Back") { nav.back() }
+                    .disabled(locked)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.6)))
+            }
+            ZStack(alignment: .leading) {
+                if let title = bar.title {
+                    Text(title)
+                        .font(stepped ? .system(.title3, design: style.design).weight(.semibold)
+                                      : .system(.title2, design: style.design).weight(.bold))
+                        .lineLimit(stepped ? 1 : 2)
+                        .accessibilityAddTraits(.isHeader)
+                        .id(nav.steps.last?.id)
+                        // One title at a time: the old one gone before the
+                        // next appears, so they never print over each other.
+                        .transition(reduceMotion ? .opacity : TrayLook.titleTransition)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.leading, stepped ? 2 : 12)
+            if let action = bar.action {
+                TrayHeaderAction(action: action)
+                    .disabled(locked && !action.busy)
+                    .transition(reduceMotion ? .opacity : TrayLook.titleTransition)
+            }
+            TrayCircleButton("xmark", label: "Close") { tray?.dismiss() }
+                .disabled(locked)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity)
+        .background(style.surface)
+        .contentShape(Rectangle())
+        .gesture(TrayDragGesture.make(tray))
+    }
+}
+
+/// A step's one action in the header: a small solid capsule.
+private struct TrayHeaderAction: View {
+    let action: TrayAction
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.trayStyle) private var style
+
+    var body: some View {
+        Button(action: action.perform) {
+            ZStack {
+                Text(action.title).opacity(action.busy ? 0 : 1)
+                if action.busy { TraySpinner(size: 15).foregroundStyle(.white) }
+            }
+            .font(.system(.body, design: style.design).weight(.semibold))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 34)
+            .background(style.accent, in: Capsule())
+            .opacity(enabled && action.enabled ? 1 : 0.4)
+            .frame(minHeight: 44)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(TrayPress())
+        .disabled(!action.enabled || action.busy)
+    }
+}
+
+/// A row that steps the tray in: in place of a navigation link. In a list,
+/// `chevron` draws the list's own disclosure.
+public struct TrayLink<Label: View, Destination: View>: View {
+    var full = false
+    var chevron = false
+    let destination: () -> Destination
+    let label: Label
+    @Environment(\.trayNavigator) private var nav
+
+    public init(full: Bool = false, chevron: Bool = false, @ViewBuilder destination: @escaping () -> Destination,
+                @ViewBuilder label: () -> Label) {
+        self.full = full
+        self.chevron = chevron
+        self.destination = destination
+        self.label = label()
+    }
+
+    public var body: some View {
+        if chevron {
+            Button(action: push) {
+                HStack(spacing: 8) {
+                    label
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(TrayListPress())
+        } else {
+            Button(action: push) { label }
+        }
+    }
+
+    private func push() { nav?.push(full: full, destination()) }
+}
+
+/// A list row's press: it dims a moment.
+private struct TrayListPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.primary)
+            .opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
+public extension View {
+    /// The step's title, in the tray's header.
+    func trayTitle(_ title: String?) -> some View { modifier(TrayTitleSetter(title: title)) }
+
+    /// The step's one action, in the tray's header.
+    func trayAction(_ action: TrayAction?) -> some View { modifier(TrayActionSetter(action: action)) }
+
+    func trayAction(_ title: String, enabled: Bool = true, busy: Bool = false, perform: @escaping () -> Void) -> some View {
+        trayAction(TrayAction(title: title, enabled: enabled, busy: busy, perform: perform))
+    }
+
+    /// While `isPresented`, `destination` is a step over this one.
+    func trayDestination<D: View>(isPresented: Binding<Bool>, full: Bool = false,
+                                  @ViewBuilder destination: @escaping () -> D) -> some View {
+        modifier(TrayDestination(item: Binding(get: { isPresented.wrappedValue ? Shown() : nil },
+                                               set: { if $0 == nil { isPresented.wrappedValue = false } }),
+                                 full: full) { _ in destination() })
+    }
+
+    /// While there's an `item`, its destination is a step over this one.
+    func trayDestination<Item: Identifiable, D: View>(item: Binding<Item?>, full: Bool = false,
+                                                      @ViewBuilder destination: @escaping (Item) -> D) -> some View {
+        modifier(TrayDestination(item: Binding(get: { item.wrappedValue.map { AnyIdentified($0) } },
+                                               set: { if $0 == nil { item.wrappedValue = nil } }),
+                                 full: full) { destination($0.base) })
+    }
+}
+
+private struct AnyIdentified<Base: Identifiable>: Identifiable {
+    let base: Base
+    init(_ base: Base) { self.base = base }
+    var id: Base.ID { base.id }
+}
+
+/// A step that's either there or not.
+private struct Shown: Identifiable {
+    var id: Int { 0 }
+}
+
+private struct TrayDestination<Item: Identifiable, D: View>: ViewModifier {
+    @Binding var item: Item?
+    let full: Bool
+    let destination: (Item) -> D
+    @Environment(\.trayNavigator) private var nav
+    @State private var shown: UUID?
+
+    func body(content: Content) -> some View {
+        content.onChange(of: item?.id, initial: true) { _, id in
+            if let old = shown {
+                shown = nil
+                nav?.pop(old)
+            }
+            guard id != nil, let value = item, let nav else { return }
+            let key = UUID()
+            shown = key
+            nav.push(id: key, full: full, onGone: {
+                // Stepped back by hand: the item's gone too.
+                guard shown == key else { return }
+                shown = nil
+                item = nil
+            }, destination(value))
+        }
+    }
+}
+
+private struct TrayTitleSetter: ViewModifier {
+    let title: String?
+    @Environment(\.trayStepBar) private var bar
+
+    func body(content: Content) -> some View {
+        content.onChange(of: title, initial: true) { _, now in bar?.title = now }
+    }
+}
+
+private struct TrayActionSetter: ViewModifier {
+    let action: TrayAction?
+    @Environment(\.trayStepBar) private var bar
+
+    func body(content: Content) -> some View {
+        content.onChange(of: action, initial: true) { _, now in bar?.action = now }
+    }
+}
+#endif
