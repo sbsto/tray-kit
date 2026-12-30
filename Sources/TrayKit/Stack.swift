@@ -163,13 +163,16 @@ public struct TrayStack<Root: View>: View {
             return inner
         })
         .animation(reduceMotion ? nil : TrayLook.spring, value: nav.steps.map(\.id))
-        .onChange(of: wanted, initial: true) { _, height in
-            TrayTrace.log("wanted \(height ?? -1) header=\(header) depth=\(nav.steps.count)")
+        // Both together: leaving the whole screen for a page that wants the
+        // same height (or none) still fits, never keeping an older height.
+        .onChange(of: StackFit(wanted: wanted, full: nav.steps.last?.full ?? full), initial: true) { _, now in
+            let height = now.wanted
+            TrayTrace.log("wanted \(height ?? -1) header=\(header) depth=\(nav.steps.count) full=\(now.full)")
             // A page on the whole screen has no height to fit: what it
             // measures as it fills in (a list arriving, a camera's frame)
             // only turned the hidden fit, a spring each frame. Back under
             // it, the page beneath fits as it always did.
-            guard !(nav.steps.last?.full ?? full) else { return }
+            guard !now.full else { return }
             if let height {
                 tray?.fit(height)
             } else {
@@ -461,3 +464,9 @@ private struct TrayActionSetter: ViewModifier {
     }
 }
 #endif
+
+/// What a stack fits to: the top page's height and whether it fills the screen.
+private struct StackFit: Equatable {
+    var wanted: CGFloat?
+    var full: Bool
+}
