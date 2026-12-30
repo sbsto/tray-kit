@@ -295,7 +295,8 @@ private struct TrayHost<Card: View>: ViewModifier {
                 .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isModal)
                 .accessibilityAction(.escape) { closeNested() }
-                .transition((reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)).animation(motion))
+                .transition(reduceMotion ? AnyTransition.opacity.animation(motion)
+                                         : AnyTransition.move(edge: .bottom).combined(with: .opacity).animation(motion))
             }
         }
         .animation(motion, value: nested?.id)

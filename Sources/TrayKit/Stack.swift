@@ -223,7 +223,7 @@ private struct TrayStackHeader: View {
             if stepped {
                 TrayCircleButton("chevron.left", label: "Back") { nav.back() }
                     .disabled(locked)
-                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.6)))
+                    .transition(reduceMotion ? AnyTransition.identity : AnyTransition.opacity.combined(with: .scale(scale: 0.6)))
             }
             ZStack(alignment: .leading) {
                 if let title = bar.title {
