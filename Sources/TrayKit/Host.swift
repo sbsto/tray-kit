@@ -204,6 +204,8 @@ private struct TrayHost<Card: View>: ViewModifier {
     /// From a fall until the next rise: the card keeps the item it was for,
     /// even on the frame where the binding already names the next one.
     @State private var closing = false
+    /// A fall set up and not yet moving: the showing it ends.
+    @State private var settingOff: Int?
     @State private var height: CGFloat?
     /// The tallest a tall card can be where it sits, measured as the card
     /// is laid out: its height never asks past it, so every change of
@@ -226,6 +228,13 @@ private struct TrayHost<Card: View>: ViewModifier {
 
     private func rise() {
         TrayTrace.mark("rise")
+        if settingOff == slot {
+            // Asked back before it had moved: it stays where it is.
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { settingOff = nil; held = nil; closing = false }
+            return
+        }
         if !mounted {
             var quiet = Transaction()
             quiet.disablesAnimations = true
@@ -265,8 +274,20 @@ private struct TrayHost<Card: View>: ViewModifier {
         // the fall in one animation.
         var quiet = Transaction()
         quiet.disablesAnimations = true
-        withTransaction(quiet) { parked = drop; held = height; closing = true }
+        withTransaction(quiet) { parked = drop; held = height; closing = true; settingOff = slot }
         let falling = slot
+        // It sets off on the next frame: whatever its closing changes on
+        // the page under it lands in this one, never in the fall's first.
+        TrayNextFrame.run {
+            guard settingOff == falling else { return }
+            settingOff = nil
+            guard !isPresented, slot == falling else { return }
+            TrayTrace.moving()
+            settle(falling)
+        }
+    }
+
+    private func settle(_ falling: Int) {
         withAnimation(motion, completionCriteria: .logicallyComplete) {
             lowered = true
             machine.presented(false)

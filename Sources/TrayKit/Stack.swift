@@ -174,9 +174,9 @@ public struct TrayStack<Root: View>: View {
             TrayStackHeader(nav: nav, bar: top, locked: locked)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { TrayTrace.log("header \($0)"); header = $0 }
             ZStack(alignment: .top) {
-                page(root, bar: rootBar, depth: 0)
+                page(root, bar: rootBar, depth: 0, full: full)
                 ForEach(Array(nav.steps.enumerated()), id: \.element.id) { i, step in
-                    page(step.view, bar: step.bar, depth: i + 1)
+                    page(step.view, bar: step.bar, depth: i + 1, full: step.full)
                         .environment(\.trayBack, TrayBack(step: step.id, navigator: nav))
                         .transition(reduceMotion ? .identity : TrayLook.stepRemoval)
                         .zIndex(Double(i + 1))
@@ -220,7 +220,7 @@ public struct TrayStack<Root: View>: View {
     }
 
     /// A page at its depth: on top it's in focus; under, it has receded.
-    private func page(_ content: some View, bar: TrayStepBar, depth: Int) -> some View {
+    private func page(_ content: some View, bar: TrayStepBar, depth: Int, full ownFull: Bool) -> some View {
         let showing = nav.shown.count
         let under = depth < showing
         // Laid out, measured, and not yet in: in its place, unseen.
@@ -257,7 +257,9 @@ public struct TrayStack<Root: View>: View {
                 let bottom = floating ? inset : g.contentInsets.bottom
                 return (g.contentSize.height + g.contentInsets.top + bottom - 0.5).rounded(.up)
             } action: { _, height in
-                guard let height else { return }
+                // A page on the whole screen has no height to ask for: its
+                // insets easing in as it grows turned this every frame.
+                guard let height, !ownFull else { return }
                 // Only the page on top sizes the tray.
                 bar.measured(height, under: depth < nav.shown.count)
             }
