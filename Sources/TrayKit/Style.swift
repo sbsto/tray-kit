@@ -28,9 +28,9 @@ public enum TrayLook {
     public static var titleTransition: AnyTransition {
         .asymmetric(insertion: .opacity.animation(fadeIn), removal: .identity)
     }
-    public static var stepTransition: AnyTransition {
-        .asymmetric(insertion: .scale(scale: 1.06).combined(with: .opacity.animation(fadeIn)),
-                    removal: .scale(scale: 1.06).combined(with: .opacity.animation(backOut)))
+    /// A step leaving; it arrives laid out already, so it moves in, never inserts.
+    public static var stepRemoval: AnyTransition {
+        .asymmetric(insertion: .identity, removal: .scale(scale: 1.06).combined(with: .opacity.animation(backOut)))
     }
 
     /// Every tray: white by day, a lifted charcoal at night.

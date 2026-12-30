@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import UIKit
 import SwiftUI
 import TrayCore
 
@@ -61,17 +62,46 @@ public struct TrayAction: Equatable {
         }
     }
 
+    /// Every step, those still being laid out last.
     private(set) var steps: [Step] = []
+    /// Steps laid out out of sight, not yet moving in: a page's first build
+    /// (its list, its rows) runs in a frame where nothing moves, never in
+    /// the first frame of the slide, and it steps in already measured.
+    private(set) var staged: Set<UUID> = []
     private var order = TrayStepStack<UUID>()
+
+    /// The steps in sight, the one on top last.
+    var shown: [Step] { staged.isEmpty ? steps : steps.filter { !staged.contains($0.id) } }
 
     public init() {}
 
     public func push(id: UUID = UUID(), full: Bool = false, onGone: @escaping () -> Void = {}, _ view: some View) {
         TrayTrace.mark("push")
         order.push(id)
-        steps.removeAll { $0.id == id }
-        steps.append(Step(id: id, view: AnyView(view), full: full, onGone: onGone))
-        TrayVoice.moved()
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) {
+            steps.removeAll { $0.id == id }
+            steps.append(Step(id: id, view: AnyView(view), full: full, onGone: onGone))
+            staged.insert(id)
+        }
+        reveal(id, frames: 0)
+    }
+
+    /// In once it has measured, or after a few frames for a page that never
+    /// says how tall it is.
+    private func reveal(_ id: UUID, frames: Int) {
+        TrayNextFrame.run { [weak self] in
+            guard let self, staged.contains(id) else { return }
+            let step = steps.first { $0.id == id }
+            if step?.bar.height == nil, !(step?.full ?? true), frames < 2 {
+                reveal(id, frames: frames + 1)
+                return
+            }
+            TrayTrace.moving()
+            staged.remove(id)
+            TrayVoice.moved()
+        }
     }
 
     /// The step and everything over it.
@@ -81,6 +111,7 @@ public struct TrayAction: Equatable {
         TrayTrace.mark("back")
         let leaving = gone.compactMap { g in steps.first { $0.id == g } }
         steps.removeAll { gone.contains($0.id) }
+        staged.subtract(gone)
         leaving.forEach { $0.onGone() }
         TrayVoice.moved()
     }
@@ -131,7 +162,7 @@ public struct TrayStack<Root: View>: View {
         self.root = root()
     }
 
-    private var top: TrayStepBar { nav.steps.last?.bar ?? rootBar }
+    private var top: TrayStepBar { nav.shown.last?.bar ?? rootBar }
     private var locked: Bool { tray?.locked == true }
     /// The page on top and the header over it.
     private var wanted: CGFloat? {
@@ -147,7 +178,7 @@ public struct TrayStack<Root: View>: View {
                 ForEach(Array(nav.steps.enumerated()), id: \.element.id) { i, step in
                     page(step.view, bar: step.bar, depth: i + 1)
                         .environment(\.trayBack, TrayBack(step: step.id, navigator: nav))
-                        .transition(reduceMotion ? .identity : TrayLook.stepTransition)
+                        .transition(reduceMotion ? .identity : TrayLook.stepRemoval)
                         .zIndex(Double(i + 1))
                 }
             }
@@ -162,12 +193,12 @@ public struct TrayStack<Root: View>: View {
             inner.room = max(outer.room - header, 0)
             return inner
         })
-        .animation(reduceMotion ? nil : TrayLook.spring, value: nav.steps.map(\.id))
+        .animation(reduceMotion ? nil : TrayLook.spring, value: nav.shown.map(\.id))
         // Both together: leaving the whole screen for a page that wants the
         // same height (or none) still fits, never keeping an older height.
-        .onChange(of: StackFit(wanted: wanted, full: nav.steps.last?.full ?? full), initial: true) { _, now in
+        .onChange(of: StackFit(wanted: wanted, full: nav.shown.last?.full ?? full), initial: true) { _, now in
             let height = now.wanted
-            TrayTrace.log("wanted \(height ?? -1) header=\(header) depth=\(nav.steps.count) full=\(now.full)")
+            TrayTrace.log("wanted \(height ?? -1) header=\(header) depth=\(nav.shown.count) full=\(now.full)")
             // A page on the whole screen has no height to fit: what it
             // measures as it fills in (a list arriving, a camera's frame)
             // only turned the hidden fit, a spring each frame. Back under
@@ -178,20 +209,23 @@ public struct TrayStack<Root: View>: View {
             } else {
                 // A page that doesn't scroll never says how tall it is: it
                 // gets all the room, once it's had its first layout.
-                let id = nav.steps.last?.id
+                let id = nav.shown.last?.id
                 DispatchQueue.main.async {
-                    guard nav.steps.last?.id == id, top.height == nil else { return }
+                    guard nav.shown.last?.id == id, top.height == nil else { return }
                     tray?.fit(nil)
                 }
             }
         }
-        .onChange(of: nav.steps.last?.full ?? full, initial: true) { _, full in tray?.expand(full) }
+        .onChange(of: nav.shown.last?.full ?? full, initial: true) { _, full in tray?.expand(full) }
     }
 
     /// A page at its depth: on top it's in focus; under, it has receded.
     private func page(_ content: some View, bar: TrayStepBar, depth: Int) -> some View {
-        let under = depth < nav.steps.count
-        let floating = !(nav.steps.last?.full ?? full)
+        let showing = nav.shown.count
+        let under = depth < showing
+        // Laid out, measured, and not yet in: in its place, unseen.
+        let staged = depth > showing
+        let floating = !(nav.shown.last?.full ?? full)
         let inset = style.inset
         return content
             // The home indicator's safe area reaches into a floating card by
@@ -225,7 +259,7 @@ public struct TrayStack<Root: View>: View {
             } action: { _, height in
                 guard let height else { return }
                 // Only the page on top sizes the tray.
-                bar.measured(height, under: depth < nav.steps.count)
+                bar.measured(height, under: depth < nav.shown.count)
             }
             .onChange(of: under) { _, now in
                 TrayTrace.log("under d\(depth) \(now)")
@@ -233,7 +267,7 @@ public struct TrayStack<Root: View>: View {
                 // Back on top and not measured again once the tray has
                 // settled: what it measured under still holds.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    guard depth >= nav.steps.count else { return }
+                    guard depth >= nav.shown.count else { return }
                     bar.settledOnTop()
                 }
             }
@@ -245,9 +279,12 @@ public struct TrayStack<Root: View>: View {
             // Under Reduce Motion one page gives way to the next at once, as
             // the tray eases to its height: never a blank card or two pages.
             .animation(reduceMotion ? nil : under ? TrayLook.fadeOut : TrayLook.backIn, value: under)
-            .scaleEffect(under && !reduceMotion ? 0.94 : 1)
-            .allowsHitTesting(!under)
-            .accessibilityHidden(under)
+            // Stepping in: from a size up and clear, as its insertion was.
+            .opacity(staged ? 0 : 1)
+            .animation(reduceMotion ? nil : TrayLook.fadeIn, value: staged)
+            .scaleEffect(staged && !reduceMotion ? 1.06 : under && !reduceMotion ? 0.94 : 1)
+            .allowsHitTesting(!under && !staged)
+            .accessibilityHidden(under || staged)
     }
 }
 
@@ -262,7 +299,7 @@ private struct TrayStackHeader: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let stepped = !nav.steps.isEmpty
+        let stepped = !nav.shown.isEmpty
         HStack(spacing: 4) {
             if stepped {
                 TrayCircleButton("chevron.left", label: "Back") { nav.back() }
@@ -278,7 +315,7 @@ private struct TrayStackHeader: View {
                         .accessibilityAddTraits(.isHeader)
                         // A drag on it is the header's.
                         .allowsHitTesting(false)
-                        .id(nav.steps.last?.id)
+                        .id(nav.shown.last?.id)
                         // One title at a time: the old one gone before the
                         // next appears, so they never print over each other.
                         .transition(reduceMotion ? .identity : TrayLook.titleTransition)
@@ -483,5 +520,23 @@ private struct TrayUnderHold: ViewModifier {
 private struct StackFit: Equatable {
     var wanted: CGFloat?
     var full: Bool
+}
+/// Runs once on the next display frame, after the one carrying what was
+/// just changed has been committed.
+@MainActor enum TrayNextFrame {
+    static func run(_ work: @escaping @MainActor () -> Void) {
+        let link = CADisplayLink(target: Target(work), selector: #selector(Target.tick(_:)))
+        link.add(to: .main, forMode: .common)
+    }
+
+    private final class Target: NSObject {
+        let work: @MainActor () -> Void
+        init(_ work: @escaping @MainActor () -> Void) { self.work = work }
+
+        @objc func tick(_ link: CADisplayLink) {
+            link.invalidate()
+            MainActor.assumeIsolated { work() }
+        }
+    }
 }
 #endif
