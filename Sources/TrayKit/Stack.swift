@@ -85,17 +85,19 @@ public struct TrayAction: Equatable {
             steps.append(Step(id: id, view: AnyView(view), full: full, onGone: onGone))
             staged.insert(id)
         }
-        reveal(id, frames: 0)
+        // Waiting for the top of a frame never pushes the start past 45ms
+        // from the tap: a page that took long to lay out sets off at once.
+        reveal(id, frames: 0, by: CACurrentMediaTime() + 0.045)
     }
 
     /// In once it has measured, or after a few frames for a page that never
     /// says how tall it is.
-    private func reveal(_ id: UUID, frames: Int) {
-        TrayNextFrame.run(fresh: true) { [weak self] in
+    private func reveal(_ id: UUID, frames: Int, by deadline: CFTimeInterval) {
+        TrayNextFrame.run(fresh: true, by: deadline) { [weak self] in
             guard let self, staged.contains(id) else { return }
             let step = steps.first { $0.id == id }
             if step?.bar.height == nil, !(step?.full ?? true), frames < 2 {
-                reveal(id, frames: frames + 1)
+                reveal(id, frames: frames + 1, by: deadline)
                 return
             }
             TrayTrace.moving()
@@ -225,7 +227,10 @@ public struct TrayStack<Root: View>: View {
         let under = depth < showing
         // Laid out, measured, and not yet in: in its place, unseen.
         let staged = depth > showing
-        let floating = !(nav.shown.last?.full ?? full)
+        // Under, a page keeps the margins it had on top: a whole-screen page
+        // stepping over it flipped them, and it laid out twice, hidden, in
+        // the middle of the slide (a dropped frame on You > Skills).
+        let floating = under ? !ownFull : !(nav.shown.last?.full ?? full)
         let inset = style.inset
         return content
             // The home indicator's safe area reaches into a floating card by
@@ -529,23 +534,27 @@ private struct StackFit: Equatable {
     /// `fresh`: only at the top of a frame. A frame reached late (the one
     /// before ran long, laying out what's about to move) waits for the
     /// next, so a motion never starts with its first frame half spent.
-    static func run(fresh: Bool = false, _ work: @escaping @MainActor () -> Void) {
-        let link = CADisplayLink(target: Target(fresh: fresh, work), selector: #selector(Target.tick(_:)))
+    /// `by`: past it, a late frame no longer waits.
+    static func run(fresh: Bool = false, by deadline: CFTimeInterval = .infinity, _ work: @escaping @MainActor () -> Void) {
+        let link = CADisplayLink(target: Target(fresh: fresh, deadline: deadline, work), selector: #selector(Target.tick(_:)))
         link.add(to: .main, forMode: .common)
     }
 
     private final class Target: NSObject {
         let work: @MainActor () -> Void
         let fresh: Bool
+        let deadline: CFTimeInterval
         var waits = 0
-        init(fresh: Bool, _ work: @escaping @MainActor () -> Void) {
+        init(fresh: Bool, deadline: CFTimeInterval, _ work: @escaping @MainActor () -> Void) {
             self.fresh = fresh
+            self.deadline = deadline
             self.work = work
         }
 
         @objc func tick(_ link: CADisplayLink) {
             let budget = link.targetTimestamp - link.timestamp
-            if fresh, waits < 2, CACurrentMediaTime() - link.timestamp > budget * 0.3 {
+            let now = CACurrentMediaTime()
+            if fresh, waits < 2, now < deadline, now - link.timestamp > budget * 0.3 {
                 waits += 1
                 return
             }
