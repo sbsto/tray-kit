@@ -216,14 +216,15 @@ private struct TrayHost<Card: View>: ViewModifier {
     }
 
     private var expanded: Bool { machine.expanded }
-    /// Far enough down to be wholly off screen.
+    /// Far enough down to be wholly off screen, for a fall: the card on
+    /// screen was measured. A rise starts lower, under any card it may be.
     private var drop: CGFloat { reach > 0 ? reach + 40 : max(room, 1000) + 80 }
 
     private func rise() {
         if !mounted {
             var quiet = Transaction()
             quiet.disablesAnimations = true
-            withTransaction(quiet) { parked = drop; held = nil; lowered = true; mounted = true; closing = false }
+            withTransaction(quiet) { parked = max(room, 1000) + 80; held = nil; lowered = true; mounted = true; closing = false }
         } else {
             // Reopened as it falls: a new showing. The leaving card keeps
             // falling, as it was; a fresh one (its steps at the root) rises
@@ -240,9 +241,11 @@ private struct TrayHost<Card: View>: ViewModifier {
                 closing = false
             }
         }
-        // From the next frame, once it's laid out below the edge.
+        // From the next frame, once it's laid out below the edge, for this
+        // showing only: a quick close and reopen has its own.
+        let rising = slot
         DispatchQueue.main.async {
-            guard isPresented else { return }
+            guard isPresented, slot == rising else { return }
             var quiet = Transaction()
             quiet.disablesAnimations = true
             withTransaction(quiet) { held = nil }
@@ -265,14 +268,14 @@ private struct TrayHost<Card: View>: ViewModifier {
             quiet.disablesAnimations = true
             withTransaction(quiet) {
                 leaving.removeAll { $0.id == falling }
+                // Each leaving card goes when its own fall ends.
                 guard !isPresented, slot == falling else { return }
                 mounted = false
                 held = nil
-                leaving = []
             }
         }
     }
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: expanded ? 0 : style.radius, style: .continuous) }
+    private func shape(_ full: Bool) -> RoundedRectangle { RoundedRectangle(cornerRadius: full ? 0 : style.radius, style: .continuous) }
     private var motion: Animation { reduceMotion ? TrayLook.fade : TrayLook.spring }
 
     func body(content: Content) -> some View {
@@ -321,8 +324,10 @@ private struct TrayHost<Card: View>: ViewModifier {
                 if now {
                     machine.presented(true)
                     rise()
-                } else {
+                } else if mounted {
                     fall()
+                } else {
+                    machine.presented(false)
                 }
                 nested = nil
                 if now { resignFocus() }
@@ -362,6 +367,10 @@ private struct TrayHost<Card: View>: ViewModifier {
     private func frame(_ c: OnScreen) -> some View {
         // A leaving card's showing is over: nothing it does reaches the tray.
         let gen = c.live ? machine.generation : -1
+        // A leaving card falls as it was: a full-screen tray rising over it
+        // doesn't take its corners and insets.
+        let expanded = c.live && self.expanded
+        let outline = shape(expanded)
         return card()
             .id(c.content)
             // Another item takes the card's place at once; the surface around
@@ -377,16 +386,16 @@ private struct TrayHost<Card: View>: ViewModifier {
             // grow it upward on the way down.
             .frame(height: c.held, alignment: .top)
             .overlay { if c.live { nestedLayer } }
-            .clipShape(shape)
+            .clipShape(outline)
             .background {
                 // Full screen, the surface runs up under the status bar. The
                 // shadow on the shape alone: on the whole view it would haze
                 // every field inside.
-                shape.fill(style.surface)
+                outline.fill(style.surface)
                     .shadow(color: .black.opacity(expanded ? 0 : style.shadow), radius: 28, y: 8)
                     .ignoresSafeArea(.container, edges: expanded ? [.top, .bottom] : [])
             }
-            .overlay { shape.strokeBorder(style.edge, lineWidth: 0.5).opacity(expanded ? 0 : 1).allowsHitTesting(false) }
+            .overlay { outline.strokeBorder(style.edge, lineWidth: 0.5).opacity(expanded ? 0 : 1).allowsHitTesting(false) }
             .padding(.horizontal, expanded ? 0 : style.inset)
             .padding(.bottom, expanded ? 0 : style.inset)
             .padding(.top, expanded ? 0 : kind == .tall ? 6 : style.clearance)
@@ -523,6 +532,27 @@ private struct TrayBusy: ViewModifier {
     }
 }
 
+/// A confirmation's card: once its showing is over it keeps what it asked,
+/// even as another is asked in the tray rising over it.
+private struct TrayConfirmContent: View {
+    let spec: TrayConfirmSpec?
+    let close: () -> Void
+    @Environment(\.trayFrozen) private var frozen
+    @State private var kept: TrayConfirmSpec?
+
+    var body: some View {
+        Group {
+            if let active = frozen ? kept ?? spec : spec {
+                TrayConfirm(spec: active) {
+                    close()
+                    active.perform()
+                }
+            }
+        }
+        .onChange(of: frozen, initial: true) { _, now in if now { kept = spec } }
+    }
+}
+
 private struct TrayConfirmModifier: ViewModifier {
     @Binding var isPresented: Bool
     let spec: () -> TrayConfirmSpec?
@@ -537,12 +567,7 @@ private struct TrayConfirmModifier: ViewModifier {
             } else {
                 content.floatingTray(isPresented: $isPresented) {
                     // What's asked now, else what was asked as it closes.
-                    if let active = (isPresented ? spec() : nil) ?? shown {
-                        TrayConfirm(spec: active) {
-                            isPresented = false
-                            active.perform()
-                        }
-                    }
+                    TrayConfirmContent(spec: (isPresented ? spec() : nil) ?? shown) { isPresented = false }
                 }
             }
         }
