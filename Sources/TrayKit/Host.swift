@@ -38,6 +38,10 @@ public extension EnvironmentValues {
     /// Closes the tray this view is in. Late, after it closed or was
     /// replaced, it does nothing: it only ever closes its own.
     var trayDismiss: () -> Void { tray?.dismiss ?? {} }
+
+    /// A card whose showing is over (falling, or left falling under a
+    /// reopen): it keeps what it was for, whatever the binding says now.
+    @Entry internal var trayFrozen = false
 }
 
 /// Whether any tray is busy with something that mustn't be cut short
@@ -135,13 +139,14 @@ private struct TrayItemContent<Item: Identifiable, Card: View>: View {
     let item: Item?
     let content: (Item) -> Card
     @State private var memory = TrayItemMemory<Item>()
+    @Environment(\.trayFrozen) private var frozen
 
     var body: some View {
-        let shown = item ?? memory.last
+        let shown = frozen ? memory.last : item ?? memory.last
         Group {
             if let shown { content(shown).id(shown.id) }
         }
-        .onChange(of: item?.id, initial: true) { _, _ in _ = memory.shown(item) }
+        .onChange(of: item?.id, initial: true) { _, _ in if !frozen { _ = memory.shown(item) } }
     }
 }
 
@@ -196,6 +201,9 @@ private struct TrayHost<Card: View>: ViewModifier {
     @State private var slot = 0
     /// Cards still falling after a reopen, under the one rising.
     @State private var leaving: [Falling] = []
+    /// From a fall until the next rise: the card keeps the item it was for,
+    /// even on the frame where the binding already names the next one.
+    @State private var closing = false
     @State private var height: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trayStyle) private var style
@@ -215,7 +223,7 @@ private struct TrayHost<Card: View>: ViewModifier {
         if !mounted {
             var quiet = Transaction()
             quiet.disablesAnimations = true
-            withTransaction(quiet) { parked = drop; held = nil; lowered = true; mounted = true }
+            withTransaction(quiet) { parked = drop; held = nil; lowered = true; mounted = true; closing = false }
         } else {
             // Reopened as it falls: a new showing. The leaving card keeps
             // falling, as it was; a fresh one (its steps at the root) rises
@@ -229,6 +237,7 @@ private struct TrayHost<Card: View>: ViewModifier {
                 parked = max(room, 1000) + 80
                 held = nil
                 lowered = true
+                closing = false
             }
         }
         // From the next frame, once it's laid out below the edge.
@@ -246,7 +255,7 @@ private struct TrayHost<Card: View>: ViewModifier {
         // the fall in one animation.
         var quiet = Transaction()
         quiet.disablesAnimations = true
-        withTransaction(quiet) { parked = drop; held = height }
+        withTransaction(quiet) { parked = drop; held = height; closing = true }
         let falling = slot
         withAnimation(motion, completionCriteria: .logicallyComplete) {
             lowered = true
@@ -360,6 +369,7 @@ private struct TrayHost<Card: View>: ViewModifier {
             // the tray rises and falls, and the card would turn see-through.
             .transition(.identity)
             .environment(\.tray, context(gen))
+            .environment(\.trayFrozen, !c.live || closing)
             .accessibilityHidden(nested != nil)
             .frame(maxWidth: .infinity, maxHeight: c.live && kind == .tall ? tallMax : nil, alignment: .top)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if c.live { height = $0 } }
