@@ -167,6 +167,9 @@ private struct TrayHost<Card: View>: ViewModifier {
     @State private var mounted = false
     /// Below the screen's edge (or, under Reduce Motion, faded out).
     @State private var lowered = true
+    /// The card's height and what's under it, so the fall covers only the
+    /// way off screen and spends the whole spring where it can be seen.
+    @State private var reach: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.trayStyle) private var style
 
@@ -179,7 +182,7 @@ private struct TrayHost<Card: View>: ViewModifier {
 
     private var expanded: Bool { machine.expanded }
     /// Far enough down to be wholly off screen.
-    private var drop: CGFloat { max(room, 1000) + 80 }
+    private var drop: CGFloat { reach > 0 ? reach + 40 : max(room, 1000) + 80 }
 
     private func rise() {
         if !mounted {
@@ -232,6 +235,10 @@ private struct TrayHost<Card: View>: ViewModifier {
                     // removal transition here never ran, so it vanished.
                     if mounted {
                         frame
+                            .onGeometryChange(for: CGFloat.self) { proxy in
+                                // From the card's top to the bottom of the screen.
+                                proxy.size.height + proxy.safeAreaInsets.bottom
+                            } action: { reach = $0 }
                             .offset(y: lowered && !reduceMotion ? drop : 0)
                             .opacity(lowered && reduceMotion ? 0 : 1)
                             .allowsHitTesting(isPresented)
@@ -240,6 +247,9 @@ private struct TrayHost<Card: View>: ViewModifier {
                             .zIndex(1)
                     }
                 }
+                // The whole host, bottom first: as the scrim goes the card
+                // must not be centred in what's left.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .animation(motion, value: isPresented)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
             }

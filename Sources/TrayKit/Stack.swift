@@ -226,6 +226,9 @@ private struct TrayStackHeader: View {
                     .transition(reduceMotion ? AnyTransition.identity : AnyTransition.opacity.combined(with: .scale(scale: 0.6)))
             }
             ZStack(alignment: .leading) {
+                // Holds the row's width with no title, so × stays its own
+                // 44pt circle rather than the whole header.
+                Color.clear.frame(height: 1).accessibilityHidden(true)
                 if let title = bar.title {
                     Text(title)
                         .font(stepped ? .system(.title3, design: style.design).weight(.semibold)
@@ -255,6 +258,7 @@ private struct TrayStackHeader: View {
         .background(style.surface)
         .contentShape(Rectangle())
         .gesture(TrayDragGesture.make(tray))
+        .accessibilityElement(children: .contain)
     }
 }
 
