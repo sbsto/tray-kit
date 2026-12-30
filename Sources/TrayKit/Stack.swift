@@ -183,6 +183,13 @@ public struct TrayStack<Root: View>: View {
     private func page(_ content: some View, bar: TrayStepBar, depth: Int) -> some View {
         let under = depth < nav.steps.count
         return content
+            // The home indicator's safe area reaches into a floating card by
+            // however far the card's moving edge is from it, so a page's
+            // insets changed on every frame of a change of height, and each
+            // measure turned the spring: a stop, then a second shrink. The
+            // card's own inset keeps clear of the indicator; its pages never
+            // see it, so what they measure is only what's on them.
+            .ignoresSafeArea(.container, edges: (nav.steps.last?.full ?? full) ? [] : .bottom)
             .environment(\.trayStepBar, bar)
             .scrollBounceBehavior(.basedOnSize)
             // How tall the page wants to be: everything on it and its insets.
