@@ -13,13 +13,13 @@ import TrayCore
 
     func measured(_ value: CGFloat, under: Bool) {
         let changed = page.measured(Double(value), under: under)
-        TrayTrace.log("measured \(title ?? "?") \(value) under=\(under) changed=\(changed)")
+        TrayTrace.log("measured \(value) under=\(under) changed=\(changed)")
         if changed { height = page.height.map { CGFloat($0) } }
     }
 
     func settledOnTop() {
         let changed = page.settledOnTop()
-        TrayTrace.log("settledOnTop \(title ?? "?") changed=\(changed) height=\(page.height ?? -1)")
+        TrayTrace.log("settledOnTop changed=\(changed) height=\(page.height ?? -1)")
         if changed { height = page.height.map { CGFloat($0) } }
     }
 }
@@ -164,7 +164,7 @@ public struct TrayStack<Root: View>: View {
         })
         .animation(reduceMotion ? nil : TrayLook.spring, value: nav.steps.map(\.id))
         .onChange(of: wanted, initial: true) { _, height in
-            TrayTrace.log("wanted \(height ?? -1) header=\(header) top=\(top.title ?? "?")")
+            TrayTrace.log("wanted \(height ?? -1) header=\(header) depth=\(nav.steps.count)")
             if let height {
                 tray?.fit(height)
             } else {
@@ -200,7 +200,7 @@ public struct TrayStack<Root: View>: View {
             .scrollBounceBehavior(.basedOnSize)
             // How tall the page wants to be: everything on it and its insets.
             .onScrollGeometryChange(for: CGFloat?.self) { g in
-                TrayTrace.geometry(bar.title, depth: depth, content: g.contentSize.height, top: g.contentInsets.top,
+                TrayTrace.geometry(depth: depth, content: g.contentSize.height, top: g.contentInsets.top,
                                    bottom: g.contentInsets.bottom, container: g.containerSize.height, offset: g.contentOffset.y)
                 // A page sliding in still sees the home indicator reach in
                 // for a moment (its bottom inset ran 1.7 to 11.4 over a
@@ -220,7 +220,7 @@ public struct TrayStack<Root: View>: View {
                 bar.measured(height, under: depth < nav.steps.count)
             }
             .onChange(of: under) { _, now in
-                TrayTrace.log("under \(bar.title ?? "?") \(now)")
+                TrayTrace.log("under d\(depth) \(now)")
                 guard !now else { return }
                 // Back on top and not measured again once the tray has
                 // settled: what it measured under still holds.
